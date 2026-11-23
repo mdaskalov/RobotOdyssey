@@ -131,14 +131,6 @@ final class ViewerModel {
             showLive()
         }
     }
-    /// In-between frames: what moves glides from one tick's page to the next
-    /// (`GameLoop.inBetween`); off, the pages alone, as on the Apple.
-    var smooth = UserDefaults.standard.object(forKey: "smooth") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(smooth, forKey: "smooth")
-            showLive()
-        }
-    }
     /// The game's sounds on the Mac's speaker (the game's own Ctrl-S turns them off too).
     var sound = UserDefaults.standard.object(forKey: "sound") as? Bool ?? true {
         didSet {
@@ -182,9 +174,9 @@ final class ViewerModel {
     private(set) var session = 0
     @ObservationIgnored private var followingLoader = false
     /// The loader's screen while it runs (menu, saving...), in place of the
-    /// room: the image (layers 2 and 3 as the Apple's pixels, `LayerPixels`)
-    /// and layer 3 over it (its texts, CHAR_OUT's letters), as `liveFrame`.
-    private(set) var loaderFrame: (image: CGImage, items: [LayerItem], afterTexts: [UInt8])?
+    /// room: the image (layer 2, the shadow of the page) and layer 3 over it
+    /// (its texts, CHAR_OUT's letters), as `liveFrame`.
+    private(set) var loaderFrame: (image: CGImage, items: [LayerItem])?
     var loaderImage: CGImage? { loaderFrame?.image }
     /// The disk in the drive (`DiskDrive`).
     private(set) var driveDisk: DiskDrive.Disk?
@@ -192,11 +184,10 @@ final class ViewerModel {
     /// The canvas shows the loader's screen.
     var inLoader: Bool { loaderImage != nil }
     /// What the running loop shows of the selected room: the canvas's image
-    /// (layer 1, or layers 2 and 3 as the Apple's pixels, `LayerPixels`),
-    /// layer 3 drawn over it (its texts, and by pixel how many texts came
-    /// before what was drawn there), and with that the page as the game drew
+    /// (layer 2, the shadow of the page), layer 3 drawn over it (the
+    /// natives' texts and sprites), and with that the page as the game drew
     /// it for the thumbnail.
-    private(set) var liveFrame: (world: World.ID, room: Int, image: CGImage, items: [LayerItem], afterTexts: [UInt8],
+    private(set) var liveFrame: (world: World.ID, room: Int, image: CGImage, items: [LayerItem],
                                  thumbnail: CGImage?)? {
         didSet {
             // A room keeps its last live frame as its thumbnail: the room as last seen.
@@ -443,13 +434,11 @@ final class ViewerModel {
         return live.image
     }
 
-    /// Layer 3, what the canvas draws over `liveImage` (`NativeLayer`): its
-    /// items, and by dot how many texts came before what was drawn there
-    /// (`LayerPixels.afterTexts`).
-    func liveItems(world: World, room: Int) -> (items: [LayerItem], afterTexts: [UInt8]) {
-        if let loader = loaderFrame { return (loader.items, loader.afterTexts) }
-        guard let live = liveFrame, live.world == world.id, live.room == room else { return ([], []) }
-        return (live.items, live.afterTexts)
+    /// Layer 3, what the canvas draws over `liveImage` (`NativeLayer`).
+    func liveItems(world: World, room: Int) -> [LayerItem] {
+        if let loader = loaderFrame { return loader.items }
+        guard let live = liveFrame, live.world == world.id, live.room == room else { return [] }
+        return live.items
     }
 
     /// The room's thumbnail as the running loop shows it: as the game drew it.
@@ -584,8 +573,7 @@ final class ViewerModel {
     /// cycles at 1.0205 MHz, plays its sounds and shows the selected room;
     /// with a drive for the loader, which takes the game on to other worlds.
     /// Frame by frame of the display: each tick runs as the clock reaches
-    /// it, its page on screen at once (`GameLoop.run`), and with `smooth`
-    /// the frames in between show what moves on its way.  Runs as the
+    /// it, its page on screen at once (`GameLoop.run`).  Runs as the
     /// canvas's task: ends when `session` changes.
     func runGame() async {
         loop = nil
@@ -618,13 +606,9 @@ final class ViewerModel {
             last = time
             readController(loop)
             guard !paused, !loop.halted else {
-                if clockCycle != nil {
-                    clockCycle = nil
-                    showLive()                      // the page, not an in-between frame
-                }
+                clockCycle = nil
                 continue
             }
-            // A sound takes its cycles at once (the native PLAY_SOUNDS), and the loop waits here while it plays.
             let cycles = (clockCycle ?? loop.cycles) + UInt64(elapsed * Apple2Machine.clock)
             clockCycle = cycles
             do {
@@ -710,8 +694,8 @@ final class ViewerModel {
     private func playSounds(_ loop: GameLoop) {
         let (sounds, clicks) = loop.takeSpeaker()
         soundPlayer.play(clicks, upTo: loop.cycles, quiet: loop.speakerQuiet, muted: !sound)
-        if let latest = sounds.last, latest.name != nil || latest.parameters != nil {
-            lastSound = (latest.name, latest.parameters, Int(loop.memory[\.objRoom, 0]))
+        if let latest = sounds.last {
+            lastSound = (GameSounds.name(for: latest), latest, Int(loop.memory[\.objRoom, 0]))
         }
     }
 
@@ -944,11 +928,10 @@ final class ViewerModel {
             if liveFrame != nil { liveFrame = nil }
             let frame = loop.shownFrame()
             let key = "loader#\(mode.rawValue)"
-            guard liveSource?.key != key || liveSource?.bytes != frame.apple.bytes || liveSource?.items != frame.items else { return }
-            liveSource = (key, frame.apple.bytes, frame.items)
-            let pixels = LayerPixels(frame)
-            if let image = Screen.image(pixels.screen, style: mode) {
-                loaderFrame = (image, frame.items, pixels.afterTexts)
+            guard liveSource?.key != key || liveSource?.bytes != frame.shadow.bytes || liveSource?.items != frame.items else { return }
+            liveSource = (key, frame.shadow.bytes, frame.items)
+            if let image = Screen.image(frame.shadow, style: mode) {
+                loaderFrame = (image, frame.items)
             }
             return
         }
@@ -969,9 +952,8 @@ final class ViewerModel {
         let key = "\(room)#\(mode.rawValue)#\(shown)"
         let frame: PageFrame
         if shown {
-            let inBetween = smooth ? clockCycle.flatMap { try? loop.inBetween(at: $0) } : nil
-            frame = inBetween ?? loop.shownFrame()
-            if liveSource?.key == key, liveSource?.bytes == frame.apple.bytes, liveSource?.items == frame.items { return }
+            frame = loop.shownFrame()
+            if liveSource?.key == key, liveSource?.bytes == frame.shadow.bytes, liveSource?.items == frame.items { return }
         } else {
             if liveSource?.key == key { return }
             do {
@@ -982,16 +964,14 @@ final class ViewerModel {
                 return
             }
         }
-        liveSource = (key, frame.apple.bytes, frame.items)
-        // Layers 2 and 3 as the Apple's pixels, one image; with layer 3, the
-        // thumbnail is the page as the game drew it.
-        let pixels = LayerPixels(frame)
-        if let image = Screen.image(pixels.screen, style: mode) {
-            liveFrame = (world.id, room, image, frame.items, pixels.afterTexts, frame.items.isEmpty ? nil : thumbnail(frame.page))
+        liveSource = (key, frame.shadow.bytes, frame.items)
+        // Layer 2 as the image; with layer 3, the thumbnail is the page as the game drew it.
+        if let image = Screen.image(frame.shadow, style: mode) {
+            liveFrame = (world.id, room, image, frame.items, frame.items.isEmpty ? nil : thumbnail(frame.page))
         }
     }
 
-    /// The thumbnail of `screen`, made again only when it changed (each new page, not each in-between frame).
+    /// The thumbnail of `screen`, made again only when it changed.
     private func thumbnail(_ screen: HiresScreen) -> CGImage? {
         if let last = pageThumbnail, last.mode == mode, last.bytes == screen.bytes { return last.image }
         let image = Screen.thumbnail(screen, style: mode)

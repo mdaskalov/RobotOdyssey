@@ -57,10 +57,9 @@ struct RoomCanvas: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
                 // The room's layer 3, or the loader's (its texts).
-                let layer = model.liveItems(world: world, room: model.selectedRoom)
-                if !layer.items.isEmpty {
-                    NativeLayer(items: layer.items, pixels: model.liveImage(world: world, room: model.selectedRoom),
-                                afterTexts: layer.afterTexts, mono: model.mode == .monochrome)
+                let items = model.liveItems(world: world, room: model.selectedRoom)
+                if !items.isEmpty {
+                    NativeLayer(items: items, mono: model.mode == .monochrome)
                         .equatable()
                         .frame(width: geo.size.width, height: geo.size.height)
                 }

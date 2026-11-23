@@ -212,16 +212,15 @@ struct CurrentRoomPanel: View {
 
     /// The native routines with their entry points, each with a switch: under
     /// *Engine* the engine's (`Native.all`, as the loader's code check chose
-    /// them; *All* switches them all), those in Swift (off: the original 6502
-    /// code runs there), then those drawing on the native layer (marked; off:
-    /// the Apple's pixels), and those whose code differs (they run as the
-    /// original code); under *Loader* the loader's.
+    /// them; *All* switches them all), drawing on the native layer (marked;
+    /// off: the Apple's pixels), and those whose code differs (left out);
+    /// under *Loader* the loader's.
     private var natives: some View {
         let natives = model.natives(world: world)
         let on = natives.count { !model.nativesOff.contains($0.native.name) }
         let summary = world.codeCheck.map { (on == natives.count ? "\(on)" : "\(on) of \(natives.count) on") + " · \($0.variant)" }
             ?? "none: unknown version"
-        let differing = differing
+        let differing = world.codeCheck?.differing ?? []
         return DisclosureGroup(isExpanded: $showNatives) {
             if !natives.isEmpty || !differing.isEmpty {
                 Text("Engine").font(.caption).foregroundStyle(.secondary)
@@ -229,18 +228,20 @@ struct CurrentRoomPanel: View {
             }
             if !natives.isEmpty {
                 Toggle("All", sources: natives.map { isOn($0.native.name) }, isOn: \.self)
-                    .help("Off: the whole engine runs as the original 6502 code, its drawing the Apple's pixels")
+                    .help("Off: the engine's drawing is the Apple's pixels")
             }
             ForEach(natives, id: \.native.name) { n in
-                nativeSwitch(n.native.name, String(format: "$%04X", n.entry), onLayer3: n.native.flags.contains(.drawsOnLayer3))
-                    .help(CurrentRoomPanel.help(n.native))
+                nativeSwitch(n.native.name, String(format: "$%04X", n.entry), onLayer3: true)
+                    .help("Its drawing on the native layer, drawn by the Mac at its resolution in the order the game draws "
+                          + "(texts in SF Mono Medium, sprites without colour fringes); the original code runs as ever, "
+                          + "its cycles the Apple's. Off: the Apple's pixels. From the next page drawn")
             }
-            ForEach(differing, id: \.native.name) { n in
-                LabeledContent(n.native.name) { Text("code differs: 6502") }
+            ForEach(differing, id: \.self) { name in
+                LabeledContent(name) { Text("code differs: 6502") }
                     .font(.caption.monospaced())
                     .foregroundStyle(.orange)
-                    .help("The code of " + n.routines.joined(separator: ", ") + " differs from the version's "
-                          + "(a modified or damaged disk?): the original 6502 code runs there")
+                    .help("The code of " + name + " differs from the version's "
+                          + "(a modified or damaged disk?): its drawing stays the Apple's pixels")
             }
             Text("Loader").font(.caption).foregroundStyle(.secondary)
             nativeSwitch(Loader.skipIntro, String(format: "$%04X", LoaderSymbols.address(\.playIntro)))
@@ -258,35 +259,6 @@ struct CurrentRoomPanel: View {
         } label: {
             LabeledContent("Native routines") { Text(summary).monospacedDigit() }
         }
-    }
-
-    /// The natives the loader's code check left out because the code of
-    /// routines they need differs from the version's (`CodeCheck.differing`),
-    /// with those routines.
-    private var differing: [(native: Native, routines: [String])] {
-        guard let check = world.codeCheck, !check.differing.isEmpty else { return [] }
-        return Native.all(check.variant).compactMap { n in
-            let names = n.routines.map(\.name).filter(check.differing.contains)
-            return names.isEmpty ? nil : (n, names)
-        }
-    }
-
-    /// What a native's switch does: in Swift, with the routines it reproduces
-    /// besides its own (`Native.uses`); on the native layer.
-    private static func help(_ native: Native) -> String {
-        var help: [String] = []
-        if native.run != nil {
-            let uses = native.uses.map(\.name)
-            help.append("Off: the original 6502 code runs from its entry"
-                        + (uses.isEmpty ? "" : ". On, it also does the work of " + uses.joined(separator: ", ")
-                           + " in Swift, where it calls them"))
-        }
-        if native.flags.contains(.drawsOnLayer3) {
-            help.append("Its drawing on the native layer, drawn by the Mac at its resolution in the order the game draws "
-                        + "(texts in SF Mono Medium, sprites without colour fringes); the game draws it into its page as ever. "
-                        + "Off: the Apple's pixels. From the next page drawn")
-        }
-        return help.joined(separator: "\n")
     }
 
     /// A native's switch: its name, marked if it draws on the native layer, and its entry point.

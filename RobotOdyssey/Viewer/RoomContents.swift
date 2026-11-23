@@ -113,10 +113,16 @@ struct RoomWire: Identifiable {
 
     /// A, the corner and B, in object coordinates (y from the bottom).
     var points: [(x: Int, y: Int)] {
-        let ax = LayerLine.clampX(UInt8(wire.ax)), bx = LayerLine.clampX(UInt8(wire.bx))
-        let ay = LayerLine.clampY(UInt8(wire.ay)), by = LayerLine.clampY(UInt8(wire.by))
+        let ax = RoomWire.clampX(UInt8(wire.ax)), bx = RoomWire.clampX(UInt8(wire.bx))
+        let ay = RoomWire.clampY(UInt8(wire.ay)), by = RoomWire.clampY(UInt8(wire.by))
         return [(ax, ay), (bx, ay), (bx, by)]
     }
+
+    /// x as the line routines clamp it (CLAMP_X).
+    static func clampX(_ v: UInt8) -> Int { v < 0x8B ? Int(v) : (v < 0xCF ? 0x8A : 0) }
+
+    /// y as the line routines clamp it (CLAMP_Y).
+    static func clampY(_ v: UInt8) -> Int { v < 0xC0 ? Int(v) : (v < 0xDF ? 0xBF : 0) }
 
     /// (x, y) is on the wire, within a unit.
     func passes(x: Int, y: Int) -> Bool {

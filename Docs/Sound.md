@@ -95,6 +95,8 @@ world's table against it.
 
 ## The port
 
+> **Branch `layers` (2026‑11‑23):** the native PLAY_SOUNDS described here is removed: the original code plays every sound, and its clicks are recorded to the cycle ($C030). `Machine` notes which sound plays by observers at PLAY_TONE and PLAY_NOISE (for *Last sound*); `Sound.play` (Engine/SoundPreview.swift) plays a table's sound by the original code; `native_check` is gone.
+
 `Engine.playSounds` (Natives/Speaker.swift) is the native PLAY_SOUNDS, with
 PLAY_TONE and PLAY_NOISE. It runs their loops as they are – counters, sweep,
 shift register, Y – so memory and registers are the original's, counts

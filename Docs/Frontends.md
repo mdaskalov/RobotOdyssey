@@ -37,8 +37,8 @@ one). Thumbnails
 doesn't show at that size, and separated pixels made small turn into
 stripes.
 
-View ▸ Display on the Mac, next to View ▸ Game's Tile Grid, Smooth
-Movement and Empty Rooms (the menu over the game on iOS and tvOS;
+View ▸ Display on the Mac, next to View ▸ Game's Tile Grid and Empty
+Rooms (the menu over the game on iOS and tvOS;
 `Screen.Style`, kept as `displayMode`), has three colourings: *Color* (above; a gap in a colour – an unlit pixel between
 two lit ones – in a dark shade of it, `gapShade` 0.4: the user, 2026‑11‑05,
 "replacing gaps with color which is not quite black looks better"),
@@ -57,6 +57,14 @@ between two kinds of change:
 | checked by | `native_check`, and a live check (below) | the Apple view beside it |
 
 ## Switches for the natives
+
+> **Branch `layers` (2026‑11‑23):** the Swift natives below (movement,
+> input, the robot drawing, PLAY_SOUNDS, the plots and lines) are removed:
+> every engine routine runs as the original 6502 code, its cycles the
+> Apple's, and the only engine natives are DRAW_TEXT, DRAW_BIG_TEXT and
+> DRAW_SPRITE, which draw on the native layer (below). `native_check` and
+> `layer_check` are gone with them. The loader's natives stay. The rest of
+> this section describes main.
 
 Built (2026‑11‑03): each native the world's code check allows has a
 switch in the *Current Room* panel's *Native routines* list (its entry point beside
@@ -114,156 +122,67 @@ ones stay exact.
 
 ## The native layer
 
-Built 2026‑11‑05 (in place of the modern text of 2026‑11‑04, which drew the
-page again without its letters on a copy). The canvas shows each page as
-three layers (`PageLayers`), the Mac drawing at its resolution where a
-routine draws on the native layer, the Apple's pixels everywhere else:
+Rebuilt 2026‑11‑23 (branch `layers`, the user's design) on Apple2Kit's
+shadow of the pages and traced natives. Every engine routine runs as the
+original 6502 code – memory, registers and cycles are the original's, the
+ticks as long as on the Apple – and only the drawing of three routines is
+the Mac's. The canvas shows each page as three layers:
 
-1. **The page**, as the game drew it, in memory: byte for byte the
-   original's, 6502 code and natives alike. Not shown in the canvas; it is
-   what the game, `native_check`, the thumbnails and the map see.
-2. **The page without the native layer's drawings** (`Page.apple`): what
-   everything else drew, as Apple pixels (`Screen.image`).
-3. **The native layer** (`Page.items`, `LayerItem`): what the routines that
-   draw on it drew, as what it is – a text, a sprite with its rows,
-   position and colour, a plot or a line – drawn by the Mac over layer 2 (`NativeLayer`, a
-   Canvas in the engine's coordinates scaled to the canvas), in the order
-   drawn; with what was written to the page between its drawings
-   (`PageWrites`), in its place among them.
+1. **The page**, in memory: byte for byte the original's. Not shown in the
+   canvas; it is what the game, the thumbnails and the map see.
+2. **The shadow** (Apple2Kit's `Apple2Machine.shadow`, $2000‑$5FFF): a
+   second copy of the pages that every write of the 6502 code reaches too,
+   byte for byte, but those of a native's code. Shown as the Apple's pixels
+   (`Screen.image`).
+3. **The native layer** (`PageLayers.items`, `LayerItem`): what the natives
+   drew, as what it is – a text, a sprite with its rows, position and
+   colour – drawn by the Mac over the shadow (`NativeLayer`, a Canvas in the
+   engine's coordinates scaled to the canvas), in the order drawn.
 
-Each page (1 and 2) has its own layers 2 and 3: the game draws on the page
-not on screen and flips ($C054/$C055), and the canvas shows the page on
-screen with its layers (`Machine.shownFrame`).
+Each page (1 and 2) has its own layer 3; the shadow holds both pages. The
+canvas shows the page on screen (`Machine.shownFrame`).
 
-* **Who draws on layer 3** (the natives with `Native.Flags.drawsOnLayer3`
-  in `Native.all`, each with its `Native.Drawing`): DRAW_TEXT ($A2EA,
-  `DrawnText`), DRAW_BIG_TEXT ($A3E1, reached only by DRAW_TEXT's jump for
-  style 2, before DRAW_TEXT writes anything: followed at its own entry,
-  DRAW_TEXT not for style 2), DRAW_SPRITE ($AF1F, `LayerSprite`), PLOT ($A14D,
-  its colour in A), HORIZONTAL_LINE ($A04C) and VERTICAL_LINE ($9FC4)
-  (`LayerLine`): after the tiles, everything the draw phase draws (no world
-  code writes the page there, 2026‑11‑05), so layer 3 has it in the game's
-  order – the robots' faces are a black sprite with plots and lines over it
-  (the wallhugger's animation), the flip‑flop robot's band a black line over
-  its body. They draw on the page as
-  ever – the game's memory stays the original's, natives and their
-  switches interchangeable at any call – and nothing they write goes to
-  layer 2. As 6502 code the machine follows them (observers, Apple2Kit's hooks
-  that look and change nothing: `Machine.followLayers`): at the entry the item from the
-  parameters, then nothing to layer 2 until the routine returns (where the
-  JSR on the stack goes back to, the stack pointer 2 higher; big text's
-  letters are DRAW_SPRITE's inside DRAW_TEXT's, a short line's plots
-  HORIZONTAL_LINE's, part of its item). The Swift versions, which the robot
-  drawing natives call, do the same themselves (`Engine.drawingOnLayer`), with
-  the 6502 code's calls (VERTICAL_LINE plots inline, HORIZONTAL_LINE calls
-  PLOT), so natives and 6502 code make the same layers.
-* **Layer 2** follows everything else written to a page: the 6502 code's
-  writes (the CPU's `watchedPages`/`onWrite`, $2000‑$5FFF) and the natives'
-  (Apple2Kit's `RAM` tells the same `onWrite`). Only the bits a write changed go there (the user's choice,
-  2026‑11‑05, to see it): the 6502 code that draws after a text or sprite
-  reads the page with their pixels in it and writes it back with its own;
-  the bits it didn't change stay as layer 2 had them. Its blind spot: a bit
-  the later drawing sets that the layer's drawing had set already (ORed in,
-  or stored over it) stays out of layer 2; the palette bit the same way.
-  With only the texts and sprites on layer 3 that was 6‑170 bytes a world,
-  the wires and pins drawn over the robots' parts; with the plots and lines
-  too, none: only the tiles draw outside layer 3, before it. A routine
-  switched off draws into layer 2 and can bring the blind spot back.
-* **In order:** what is written to a page after its first drawing on
-  layer 3 and outside the drawings (6502 code, natives, a routine switched
-  off) also goes to layer 3 as the bits each write changed, in the order
-  written (`PageWrites`, an item between the drawings), so it lies over the
-  drawings made before it. Before (2026‑11‑05) layer 3 lay over all of
-  layer 2: with DRAW_SPRITE off the flip‑flop robot's light (a dot sprite)
-  went under its black band (lines on layer 3) – the user: "the flip‑flop
-  robot has no point in 6502 mode". With everything on, nothing is written
-  there (0 bytes in every world); with DRAW_SPRITE off some 2000‑3900 bytes a
-  world's rooms.
+* **The natives** (`Native.all`): DRAW_TEXT ($A2EA, `DrawnText`; not for
+  big text), DRAW_BIG_TEXT ($A3E1, reached by DRAW_TEXT's jump for style 2)
+  and DRAW_SPRITE ($AF1F, `LayerSprite`). Each is a traced native that
+  ignores graphics (`Apple2Machine.addNative`, `.ignoresGraphics`): at its
+  entry the item is read from the parameters; the routine's code runs up to
+  its RTS, its writes kept out of the shadow; the item goes on layer 3 of
+  the page the engine draws on (LINE_HIGH_TABLE's). The natives inside one
+  (big text's letters are DRAW_SPRITE's) run as its code. Its cycles count
+  (no `.ignoresCycles`).
+* **Switched off** (by its name, `nativesOff`, `Apple2Machine.switchedOff`):
+  the routine draws on the shadow as on the page, the Apple's pixels. From
+  the next call. The other drawing routines (PLOT, the lines, the tiles)
+  always draw on the shadow.
+* **Stacking:** layer 3 lies over the shadow, all of it (the user,
+  2026‑11‑23: "6502 rendered graphics then native drawings above"). What the
+  6502 code draws over a native's drawing afterwards lies under it.
 * **When:** a page's layer 3 is emptied where its drawing starts
-  (DRAW_ROOM_TILES draws all of it: the draw phase and the worlds' own
-  screens – the help, the Esc and chip rooms, the way out of the sewer);
-  layer 2 is taken from the page at its first drawing on layer 3 and
-  followed from there; without any, layer 2 is the page. The machine keeps
-  the layers while a world runs (`GameLoop.keepsLayers`), not in the loader
-  (its code lies where the engine's routines were); its copies keep them, so
-  the previews and *Smooth*'s in‑between frames come with theirs.
-* **What it costs:** about 0.15 ms a tick (3.9 against 3.75 ms in a
-  Release build), the writes to the pages followed and the drawings noted.
+  (DRAW_ROOM_TILES draws all of it). The machine keeps the layers while a
+  world runs (`GameLoop.keepsLayers`); the loader has its own (Loader.md:
+  CHAR_OUT). Copies of the machine keep them (the previews).
 * **Texts** in a modern monospaced font, SF Mono Medium (`NativeLayer.font`;
-  the other fonts of `TextFont` wait for a settings menu – the user,
-  2026‑11‑05), of the Apple's letter size: each letter centred in its cell,
-  its capitals as high as the Apple's (7 lines, big text 14) on the Apple's
-  baseline, at most as wide as the cell; white (green on the monochrome
-  screen), big text in the colour its patterns show. The font's own signs
-  become what they show (`DrawnText.characters`): { } ~ DEL ← → ↑ ↓, ^ a
-  bullet, \` and " the quotes “ ”, ' ’; hyphens next to an arrow are its
-  shaft, a line through their cells (the Apple's hyphen fills its cell); an
-  accent another text draws over a letter is merged into it (Level 2's $25
-  "Musé": a / five lines above the e). The arrows and their shafts come from
-  SF Mono (Menlo's are small, Monaco has no ← ↑), ← and → lowered onto the
-  line of its ─, so an arrow and its shaft make one line.
-* **Sprites, plots and lines** as the Apple's pixels, coloured by the one
-  function that colours the Apple's pixels (`Screen.image`), so a drawing
-  looks the same on layer 3 as with its routine switched off (the user,
-  2026‑11‑05: "use the same function to draw pixels"). `LayerPixels` draws
-  them on layer 2 byte for byte as their routines do, with the writes
-  between them, in order: the pixels a drawing covers (a sprite bit two
-  across, bit 6 on the left; a plot two; a line from its first to its last
-  unit) lit where its colour's patterns light them (by byte column; PLOT's
-  tables light the same pixels as LINE_PATTERNS), cleared elsewhere, and
-  the palette bit of every byte the routine touches set to the pattern's –
-  DRAW_SPRITE's masks rewrite it in every byte of a row, covered or not (and
-  at shift 0 a third byte that is 0 takes PATTERN_EVEN's), PLOT's tables in
-  the next byte too from shift 5 on, HORIZONTAL_LINE's end mask in the byte
-  after the line's last pixel; under 4 units a line is plots. Without the
-  texts, that is the page but for the letters' cells (checked). One image
-  (`Screen.image`) under the canvas; the canvas draws the texts over it
-  and, where something was drawn after a text, that image again over the
-  text (`LayerPixels.afterTexts`, by dot, so a shifted byte's half pixel
-  too); big text with the palette bit set half a pixel to the right, as the
-  Apple's letters. `LayerPixels` draws on layer 2 as it was at the first
-  drawing on layer 3 (`PageFrame.start`) and replays everything in order:
-  drawn on layer 2 as it ends, DRAW_SPRITE's "third byte that is 0 takes the
-  palette bit" saw a later write there – with VERTICAL_LINE switched off a
-  lit bumper next to a sprite showed green (the user, 2026‑11‑05; fine with
-  DRAW_SPRITE off too). layer_check's *robots* scenario runs every world
-  with each switch set and checks the robots' rooms each tick. Before this (2026‑11‑05, `Pixels` in
-  NativeLayer.swift) layer 3 coloured its own pixels, each in its drawing's
-  colour without the Apple's fringes and blind to layer 2's: next to other
-  lit pixels (a wall, a line) a sprite was a pixel narrower than the page's,
-  where `Screen.image` shows the touching pixels white – the user: "when I
-  disable DRAW_SPRITE all sprites are one pixel wider". (First drawn two
-  pixels a bit, which made the coloured shapes a pixel wider and the sparks
-  dashes – the user, 2026‑11‑05: "the sprites are wrong".) Where new
-  drawings of the sprites come in, keyed by the rows drawn rather than the
-  sprite number (the worlds' code rewrites sprites as it runs: Level 1's
-  room $0E, the big text).
-* **The switches:** one per routine (the user, 2026‑11‑05, in place of one
-  *NATIVE_LAYER* switch). The routines are natives that only draw on layer 3
-  (no `run`: the original code runs, and the machine follows it there; the
-  user, 2026‑11‑05: natives with a flag rather than a list of their own), so
-  they are in the *Native routines* list under *Engine* after the ones in
-  Swift, marked with a layers symbol, and *All* switches them too (the
-  user, 2026‑11‑05: "all doesn't toggle all"). Their
-  switches are kept in `nativesOff` with the other natives'
-  (`Apple2Machine.switchedOff`, the observers of their drawings by their names): off, the
-  routine's drawing stays the Apple's pixels, in layer 2 and in its place
-  among layer 3's drawings – for the sprites, plots and lines the same
-  pixels as on. From the next page drawn. The thumbnails and the map show
-  the page.
-* Checked headless by `Data/layer_check.sh` (v1.1, every world): memory,
-  bank 1 and the page the same keeping the layers and not; every room drawn
-  with the layers (natives on, and all 6502 code) against the page the 6502
-  code draws with every write inside the layer's routines undone – layer 2
-  differs from it only in bytes they drew in (the blind spot, counted: 0);
-  the canvas's Apple pixels (`LayerPixels`) the page but for the letters'
-  cells, with every layer routine on and with DRAW_SPRITE, the plots and
-  lines, or both switched off (the bytes written between the drawings
-  counted; without them in their place 1‑20 bytes a room differ, the
-  flip‑flop robot's light among them);
-  the loop's own page on screen with the same layers; every room's texts;
-  the letters never two in one cell (but in the junk of room $3F); the help
-  (`?`): layer 2 the page without the letters.
+  the other fonts of `TextFont` wait for a settings menu), of the Apple's
+  letter size: each letter centred in its cell, its capitals as high as the
+  Apple's (7 lines, big text 14) on the Apple's baseline; white (green on
+  the monochrome screen), big text in the colour its patterns show. The
+  font's own signs become what they show (`DrawnText.characters`): { } ~
+  DEL ← → ↑ ↓, ^ a bullet, \` and " the quotes “ ”, ' ’; hyphens next to an
+  arrow are its shaft; an accent another text draws over a letter is merged
+  into it. The arrows and their shafts come from SF Mono.
+* **Sprites** as their bits: each set bit two pixels across and a line
+  high, filled in the colour its patterns show (`Screen.colour`), half a
+  pixel to the right with the palette bit, without the Apple's colour
+  fringes; the bits not set are transparent.
+* Checked: memory and cycles the same with the layers kept, without them,
+  and with the natives switched off, 120 ticks in every world (a scratch
+  probe, 2026‑11‑23); with the natives off the shadow is the page.
+
+Before (2026‑11‑05 to 2026‑11‑23, on main): the natives drew in Swift in
+no time, the plots and lines were on layer 3 too, and layer 2 was rebuilt
+from the writes' changed bits with the writes between the drawings kept in
+order (`PageWrites`, `LayerPixels`); *Smooth* showed in‑between frames.
 
 ### More on layer 3
 

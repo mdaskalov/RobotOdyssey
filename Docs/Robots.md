@@ -130,6 +130,8 @@ too, and the robot code keeps the 6502's carry where it reaches memory
 
 ## Verification
 
+> **Branch `layers` (2026‑11‑23):** the native robot drawing and `native_check` are removed; the robots are drawn by the original code.
+
 `Data/native_check.sh` (see Data/README.md) compares the native routines with
 the original code:
 

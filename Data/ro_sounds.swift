@@ -1,19 +1,17 @@
 // The game's sounds: the worlds' sound tables against the sound map
 // (RobotOdyssey/Symbols/GameSounds.swift), every sound of the map as the
-// original code plays it and as the native PLAY_SOUNDS does, and, to listen
-// to, as WAV files.
+// original code plays it, and, to listen to, as WAV files.
 //
 // Build and run with ro_sounds.sh (compiles this file together with the
 // app's sources):
 //
 //   ./ro_sounds.sh DISK.dsk...              every world's sound table by name, then
-//                                           each sound: cycles, clicks, native check
+//                                           each sound: cycles, clicks
 //   ./ro_sounds.sh --wav DIR DISK.dsk...    the same, and the sounds as DIR/<name>.wav
 //
 // A sound: PLAY_SOUNDS ($9F3C) runs on the emulator, all 6502 code, with the
 // sound alone in the queue, from its generator's entry to its RTS, and the
-// speaker's clicks are taken by CPU cycle.  The native PLAY_SOUNDS plays the
-// same sound: its cycles and clicks must be the same.  A noise starts with
+// speaker's clicks are taken by CPU cycle.  A noise starts with
 // the shift register at 0 and the sweep counter (Y) at 0, as FLIP_PAGE leaves
 // it every other tick; in the game both go on from what came before.  The
 // files are what the app plays (SpeakerRenderer), 16-bit mono.
@@ -76,20 +74,13 @@ struct SoundTool {
 
     // MARK: the sounds
 
-    /// Every sound of the map by the original code and by the native; with
-    /// `wavs`, as files.  Returns the sounds where the two differ.
+    /// Every sound of the map by the original code; with `wavs`, as files.
+    /// Returns the failures (none: the code plays them all).
     static func checkSounds(in world: World, wavs: URL?) throws -> Int {
         if let wavs { try FileManager.default.createDirectory(at: wavs, withIntermediateDirectories: true) }
-        var failures = 0, bytes = 0
+        var bytes = 0
         for (name, parameters) in GameSounds.pitches {
-            let original = try Sound.playOriginal(parameters, in: world)
-            var status = ""
-            if let ported = nativePlay(parameters, in: world) {
-                if ported.cycles != original.cycles || ported.clicks != original.clicks {
-                    status = "  NATIVE DIFFERS: \(ported.cycles) cycles, \(ported.clicks.count) clicks"
-                    failures += 1
-                }
-            }
+            let original = try Sound.play(parameters, in: world)
             if let wavs {
                 let wav = wave(SpeakerRenderer.samples([original]))
                 try wav.write(to: wavs.appendingPathComponent(name + ".wav"))
@@ -97,18 +88,10 @@ struct SoundTool {
             }
             let ms = Double(original.cycles) / Apple2Machine.clock * 1000
             print("\(name.padding(toLength: 16, withPad: " ", startingAt: 0)) \(parameters)  "
-                  + String(format: "%8d cycles %7.1f ms %6d clicks", original.cycles, ms, original.clicks.count) + status)
+                  + String(format: "%8d cycles %7.1f ms %6d clicks", original.cycles, ms, original.clicks.count))
         }
         if let wavs { print("\(GameSounds.pitches.count) files, \(bytes / 1024) KB in \(wavs.path)") }
-        return failures
-    }
-
-    /// The sound by the native PLAY_SOUNDS, if the world has it.
-    static func nativePlay(_ p: Sound.Parameters, in world: World) -> Sound.Played? {
-        guard let check = world.codeCheck, let run = check.natives.first(where: { $0.replaces(\.playSounds) })?.run else { return nil }
-        let machine = Machine.playing(p, in: world, variant: check.variant)
-        _ = run(machine)
-        return machine.takeSounds().first
+        return 0
     }
 
     /// A 16-bit mono WAV file.

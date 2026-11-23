@@ -4,34 +4,29 @@ import MOS6502
 
 /// The loader's texts on the native layer (Docs/Loader.md): its messages,
 /// prompts and directories are CHAR_OUT's letters ($4F06, boot stage 2), one
-/// a call, each overwriting its 7 × 8 cell.  Like the engine's DRAW_TEXT it
-/// is followed as 6502 code (`Machine.followLayers`, while the loader runs):
-/// where it starts, the letter it is about to draw goes on layer 3
-/// (`charOutLetter`), drawn by the canvas in its font, and the page is drawn
-/// as ever.  Its letters own their cells (`PageLayers.textsOwnCells`): one
-/// written over is gone, as on the Apple.  Spaces, controls, inverse and
-/// the input's cursor (a block) stay the Apple's pixels, and so does every
-/// letter with CHAR_OUT switched off.  CLEAR_SCREEN empties page 1's layer 3.
-/// Followed only where CHAR_OUT's code is the loader's (its fingerprint:
-/// the same in every v1.0 and v1.1 dump).
+/// a call, each overwriting its 7 × 8 cell.  CHAR_OUT is a traced native
+/// that ignores graphics while the loader runs (`Machine.followLayers`): its
+/// code draws the letter into the page, and the letter goes on layer 3, in
+/// the canvas's font, its cell cleared on the shadow.  Its letters own their
+/// cells (`PageLayers.textsOwnCells`): one written over is gone, as on the
+/// Apple.  Spaces, controls, inverse and the input's cursor (a block) stay
+/// the Apple's pixels, and so does every letter with CHAR_OUT switched off.
+/// CLEAR_SCREEN empties page 1's layer 3.  Only where CHAR_OUT's code is the
+/// loader's (its fingerprint: the same in every v1.0 and v1.1 dump).
 nonisolated extension Loader {
     /// CHAR_OUT's name: its switch.
     static let charOutName = LoaderSymbols.name(of: \.charOut)
     static let charOutEntry = UInt16(LoaderSymbols.address(\.charOut))
     /// Where page 1's drawing starts again: CLEAR_SCREEN clears it.
     static let clearScreenEntry = UInt16(LoaderSymbols.address(\.clearScreen))
+    private static let charOutCode = Fingerprint(\.charOut)
 
-    /// CHAR_OUT's drawing on layer 3, looked at where it starts: the letter
-    /// in A, on the page CHAR_PAGE selects.
-    static func charOutDrawing() -> Native.Drawing {
-        let code = Fingerprint(\.charOut)
-        func letter(_ cpu: CPU6502) -> DrawnText.Letter? {
-            guard code.matches(cpu.mem) else { return nil }
-            return cpu.withRAM(LoaderSymbols.map) { charOutLetter(cpu.a, $0) }
-        }
-        return Native.Drawing(draws: { letter($0) != nil },
-                              item: { cpu in letter(cpu).map { .text(DrawnText(letters: [$0])) } },
-                              page: { cpu in cpu.withRAM(LoaderSymbols.map) { $0.charPage & 0x40 != 0 ? 1 : 0 } })
+    /// The letter CHAR_OUT is about to draw (`cpu` at its entry: the
+    /// letter in A) and the page it draws on (CHAR_PAGE's); nil where it
+    /// draws none (`charOutLetter(_:_:)`) or its code isn't the loader's.
+    static func charOutLetter(_ cpu: CPU6502) -> (letter: DrawnText.Letter, page: Int)? {
+        guard charOutCode.matches(cpu.mem) else { return nil }
+        return cpu.withRAM(LoaderSymbols.map) { m in charOutLetter(cpu.a, m).map { ($0, m.charPage & 0x40 != 0 ? 1 : 0) } }
     }
 
     /// The letter CHAR_OUT draws for `code` (`m` where it starts), where it

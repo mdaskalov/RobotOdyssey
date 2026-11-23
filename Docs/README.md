@@ -29,9 +29,8 @@ faithful Swift version.
   and the worlds' own code animate. Any room can be watched. With *Play*
   the keyboard goes to the game (I J K M or the arrow keys, space, `?`,
   Esc…) and the view follows the player. Each tick's page is on screen as
-  the tick starts (a tick earlier than on the Apple), and *Smooth* shows
-  what moves gliding between two ticks' pages, drawn by the game's own draw
-  phase, frame by frame of the display.
+  the tick starts (a tick earlier than on the Apple). (*Smooth*, the
+  in‑between frames, is gone on branch `layers`.)
 * **The loader runs** (Loader.md): where a world hands back to it, the
   Apple boots again and boot stage 2, the loader and the menu run as 6502
   code, with natives for the boot ROM, RWTS on a disk drive (the program
@@ -70,25 +69,28 @@ faithful Swift version.
   drawing (DRAW_PICTURE, XOR_BLOCK) runs as natives too, so the intro's
   tunes don't wait for its pictures (Loader.md), and the loader's texts
   (CHAR_OUT) are on the native layer (since 2026‑11‑20).
-* **The native layer** (since 2026‑11‑05, Frontends.md): each page in three
-  layers – the page as the game drew it, the page without what the texts,
-  sprites, plots and lines drew (DRAW_TEXT, DRAW_BIG_TEXT, DRAW_SPRITE, PLOT,
-  HORIZONTAL_LINE, VERTICAL_LINE), and those drawings drawn by the Mac at
-  its resolution over it, in the game's order: the texts in a modern
-  monospaced font (SF Mono Medium) at the Apple's letter size, in place of
-  the one‑pixel font the colour screen fringes in purple and green, the rest
-  as the Apple's pixels, drawn on the page without them in the game's order
-  with whatever else was written between them and coloured as the page is
-  (`LayerPixels`, Apple2Kit's `Screen.image`): the same pixels with their switches on and
-  off. The game draws everything into its page as ever. Each routine is a
-  native that draws on layer 3 (`Native.Flags.drawsOnLayer3`), with its
-  switch in *Native routines*, marked.
-* **Sound** (Sound.md): the native PLAY_SOUNDS runs the tone and noise loops
-  as the original, reports every speaker click to the cycle and takes the
-  sound's cycles (the game waits while a sound plays, as on the Apple); the
-  viewer makes the speaker's sound from the clicks (Machine ▸ *Sound*),
-  streamed to the cycle as the machine runs, so the 6502 code's own clicks
-  (the loader's tunes, the intro, PLAY_SOUNDS switched off) keep their time
+* **Branch `layers` (2026‑11‑23):** every engine routine runs as the
+  original 6502 code, memory, registers and cycles the original's: the
+  game runs at the Apple's pace. Apple2Kit keeps a shadow of the hi‑res
+  pages that the 6502 code's writes reach too, and traced natives: the
+  routine's code runs, then the native draws (Frontends.md "The native
+  layer"). The only engine natives are DRAW_TEXT, DRAW_BIG_TEXT and
+  DRAW_SPRITE; the Swift ports of movement, input, the robot drawing,
+  PLAY_SOUNDS and the plots and lines are removed, with `native_check` and
+  `layer_check`. The loader's natives stay.
+* **The native layer** (Frontends.md): each page in three layers – the page
+  as the game drew it, its shadow (the page without the natives' drawings,
+  the Apple's pixels) and the natives' drawings drawn by the Mac at its
+  resolution over it, in the game's order: the texts in a modern monospaced
+  font (SF Mono Medium) at the Apple's letter size, the sprites as their
+  bits in their colour, without the Apple's fringes, transparent between
+  them. Each has its switch in *Native routines*, marked; off, the Apple's
+  pixels.
+* **Sound** (Sound.md): PLAY_SOUNDS runs as the original 6502 code (on
+  main a native until 2026‑11‑23), its clicks recorded to the cycle; the
+  game waits while a sound plays, as on the Apple. The viewer makes the
+  speaker's sound from the clicks (Machine ▸ *Sound*), streamed to the
+  cycle as the machine runs, so every click keeps its time
   (since 2026‑11‑03; before, the loader's were played a tune at a time once
   it had ended, seconds after its picture).
   The 37 sounds of the worlds' tables are named in `GameSounds`.
@@ -108,8 +110,8 @@ faithful Swift version.
   writer) is Apple2Kit's since 2026‑11‑14, for other games too; the app
   takes the kit from the working copy beside it (`../Apple2Kit`, a local
   package) while that part of the kit is being made.
-* **Verified:** every native routine against the original code
-  (`Data/native_check.sh`), per drawn room, per direct call (memory, and
+* **Verified (main, before branch `layers`):** every native routine against the original code
+  (`Data/native_check.sh`, removed on `layers`), per drawn room, per direct call (memory, and
   registers and flags for the routines the worlds' code calls; cycles and
   speaker clicks for the sound) and over whole ticks with and without input:
   v1.1 542 frames, 360 ticks, 2,700 ticks with input, 45,480 calls (1.17 M
@@ -332,17 +334,13 @@ start of the tick. The loop runs frame by frame of the display (up to
 once and its page is on screen right away; the next tick waits until the
 clock has caught up, so the ticks keep their pace (`GameLoop.run`,
 Engine.md). A key typed waits at most a tick, rather than up to two on the
-Apple. *Smooth* (on by default) fills the frames between two pages: what
-moved (the objects in the room, wire ends; a step's worth, as the player
-walks) is put back part of the way and the draw phase draws the room from
-where it drew the page (`GameLoop.inBetween`), so the page before turns into
-the new one over the tick. The toolbar and the Machine menu have *Pause/Run* (also the space bar), *Step*
+Apple. The toolbar and the Machine menu have *Pause/Run* (also the space bar), *Step*
 (one tick, when paused) and *Restart*; the *Current Room* panel's *Game* section shows
 the tick and ticks/s, how the room is drawn and, folded, the native routines
 in use with their entry points (and any routine the loader found modified,
 which runs as 6502 code), each with a switch; marked among them, the
 routines whose drawing the Mac draws over the page as the rest of the code
-drew it – the texts, sprites, plots and lines (Frontends.md "The native
+drew it – the texts and sprites (Frontends.md "The native
 layer"; the thumbnails and the map show the page as the game drew it). The room thumbnails show the rooms after the world's
 start‑up code; the selected room is shown live, and a room keeps its last
 live frame once you leave it, so the map shows the rooms as last seen. A room
@@ -387,7 +385,7 @@ objects, wires).
 
 The Mac app has one window (`RobotOdyssey.swift`, closing it quits) and the
 menus of Apple2Emu (`GameCommands`): File – Open Disk Images… (⌘O), Close
-All Disks; View – Display, Game ▸ Tile Grid, Smooth Movement, Empty Rooms,
+All Disks; View – Display, Game ▸ Tile Grid, Empty Rooms,
 Zoom ▸ Fit, 1×–5× (1×–5× is 280x192 points times that; Fit as large as the space allows, its width or its height; choosing 1×–5× sizes the
 window so the room fills its space exactly, the panels shown keeping their
 size, or, when the screen has no room for that, fills the screen and

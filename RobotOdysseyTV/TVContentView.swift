@@ -273,7 +273,6 @@ struct TVMenu: View {
                         let all = Screen.Style.allCases
                         model.mode = all[(all.firstIndex(of: model.mode)! + 1) % all.count]
                     }
-                    Toggle(isOn: $model.smooth) { Label("Smooth", systemImage: "figure.walk.motion") }
                     Toggle(isOn: Binding { !model.sound } set: { model.sound = !$0 }) {
                         Label("Mute", systemImage: "speaker.slash")
                     }

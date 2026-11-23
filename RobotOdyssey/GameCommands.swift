@@ -21,7 +21,6 @@ struct GameCommands: Commands {
             }
             Menu("Game") {
                 Toggle("Tile Grid", isOn: $model.showGrid)
-                Toggle("Smooth Movement", isOn: $model.smooth)
                 Toggle("Empty Rooms", isOn: $model.showEmptyRooms)
             }
             // Toggles, not a picker: choosing the zoom shown sizes the window again.

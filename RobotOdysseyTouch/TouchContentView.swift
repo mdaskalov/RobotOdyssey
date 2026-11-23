@@ -345,7 +345,6 @@ struct TouchMenu: View {
                     } label: {
                         Label("Display", systemImage: "paintpalette")
                     }
-                    Toggle(isOn: $model.smooth) { Label("Smooth Movement", systemImage: "figure.walk.motion") }
                     Toggle(isOn: $model.showGrid) { Label("Tile Grid", systemImage: "grid") }
                     Toggle(isOn: $model.showEmptyRooms) { Label("Empty Rooms", systemImage: "square.dashed") }
                     Toggle(isOn: $model.sound) { Label("Sound", systemImage: "speaker.wave.2") }

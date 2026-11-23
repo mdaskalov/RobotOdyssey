@@ -467,7 +467,7 @@ ticks' pace but shows them earlier and in between (`GameLoop`):
   sound's cycles at once: otherwise only the sound's first clicks came with
   the page and the rest once the clock had caught up, about 150 ms later
   (Sound.md, *The stream*).
-* **In‑between frames** (*Smooth*). Each flip keeps the machine where its
+* **In‑between frames** (*Smooth*; removed on branch `layers`, 2026‑11‑23). Each flip keeps the machine where its
   draw phase started. Between two pages of the same room, `inBetween(at:)`
   takes the newer one's draw start, sets what moved since the page before
   part of the way back – object x/y of the objects in the room, the wires'
@@ -611,7 +611,7 @@ main loop the loop runs on (Loader.md); without a drive the loop stops there.
    drawing, the input and the object motion. Each starts with its symbols:
    its variables, tables and code (with fingerprints) in `GameSymbols`
    ("Mapping a new routine" in Symbols.md).
-3. **Lock‑step tests** – `Data/native_check.sh` compares every native routine
+3. **Lock‑step tests** (main; removed on branch `layers`) – `Data/native_check.sh` compares every native routine
    with the original, per call on random states, per drawn frame and over
    whole ticks (each world's main loop, 40 ticks: all memory, bank 1 and the
    page on screen after every tick), and 300 more ticks with the same input

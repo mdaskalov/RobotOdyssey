@@ -19,20 +19,20 @@
 //            its tunes streamed 1/60 s at a time as the viewer does must
 //            equal each stretch rendered at once;
 //   sounds:  Level 1 with sounds queued, run and played as the viewer does
-//            (ticks finished at once, the clicks streamed): PLAY_SOUNDS
-//            native and switched off must click alike, no sound pausing
-//            where the original doesn't, the player never running dry while
-//            the cone moves (a click);
+//            (ticks finished at once, the clicks streamed): the sounds the
+//            game played noted by name, no sound pausing where the original
+//            doesn't, the player never running dry while the cone moves (a
+//            click);
 //   menu natives: the menu, the title (Esc in the menu) and the intro, each
 //            call of DRAW_PICTURE and XOR_BLOCK against the original run to
 //            its return on a copy: memory, banks, PC and SP the same;
 //   walls:  the easter egg: Ctrl-A Ctrl-L T in the menu, Robotropolis,
 //            then Ctrl-E must turn WALLS_ON off and on;
 //   texts:   Level 1, Esc S, the save's prompts (a name typed with a
-//            backspace): CHAR_OUT's letters on layer 3 (`Loader.charOutDrawing`),
+//            backspace): CHAR_OUT's letters on layer 3 (`Loader.charOutLetter`),
 //            on every screen each letter's cell on the page must hold its
-//            glyph, layers 2 and 3 as pixels the page but for the letters'
-//            cells (blank there), every glyph on the page a letter on layer 3;
+//            glyph, layer 2 (the shadow) the page but for the letters' cells
+//            (blank there), every glyph on the page a letter on layer 3;
 //            with CHAR_OUT switched off none;
 //   save:    Level 1, Esc S: the game saved on a new storage disk (letter A,
 //            a name), back in Level 1; the slot read back (savedGames) must
@@ -403,7 +403,7 @@ struct LoaderCheck {
     /// Checks the loader's screen against its layers; returns the letters on layer 3.
     static func loaderTexts(_ session: Session, _ name: String, off: Bool) -> Int {
         let frame = session.loop.shownFrame()
-        let page = frame.page.bytes, pixels = LayerPixels(frame).screen.bytes
+        let page = frame.page.bytes, pixels = frame.shadow.bytes
         let mem = session.loop.memory
         let font = LoaderSymbols.address(\.charFont)
         func glyph(_ code: UInt8) -> [UInt8] { Array(mem[font + 8 * Int(code - 0xA0) ..< font + 8 * Int(code - 0xA0) + 8]) }
@@ -424,7 +424,7 @@ struct LoaderCheck {
             }
         }
         let differ = (0 ..< page.count).filter { !inLetters.contains($0) && page[$0] != pixels[$0] }
-        if !differ.isEmpty { fail("\(name): layers 2 and 3 differ from the page outside the letters at \(differ.count) bytes") }
+        if !differ.isEmpty { fail("\(name): layer 2 differs from the page outside the letters at \(differ.count) bytes") }
         // Every glyph on CHAR_OUT's grid (rows of 8 lines) is a letter on layer 3.
         for row in 0 ..< 24 {
             for column in 0 ..< 40 where !inLetters.contains(row * 8 * 40 + column) {
@@ -523,18 +523,17 @@ struct LoaderCheck {
     /// queued, run in 1/60 s frames, each tick finished at once
     /// (`GameLoop.run`'s `finishingTick`), the clicks streamed
     /// (`SpeakerStream`) into a player that plays each batch once the one
-    /// before has played, or at once.  With PLAY_SOUNDS native and switched
-    /// off: both must click alike, no sound may pause where the original
-    /// doesn't – its clicks as far apart when played as their cycles – and
-    /// the player may run dry (waiting for the clock) only once the cone has
-    /// settled: cut off, it clicks.
+    /// before has played, or at once.  The sounds the game played must be
+    /// noted (`GameLoop.takeSpeaker`) by their names, no sound may pause
+    /// where the original doesn't – its clicks as far apart when played as
+    /// their cycles – and the player may run dry (waiting for the clock)
+    /// only once the cone has settled: cut off, it clicks.
     static func checkGameSounds(_ level1: World, _ set: DiskSet) throws {
-        print("sounds: Level 1, PLAY_SOUNDS native and switched off, sounds played as the viewer plays them")
+        print("sounds: Level 1, sounds played as the viewer plays them")
         let names = ["grab", "bumper", "crystalDischarge", "robotRelease"]
-        var heard: [[UInt64]] = []
-        for off in [false, true] {
+        do {
             let session = try Session(level1, disks: set, storage: nil)
-            if off { session.loop.apple.switchedOff = [GameSymbols.name(of: \.playSounds)] }
+            var noted: [String] = []
             let loop = session.loop, mem = session.machine
             var stream = SpeakerStream()
             var clock = loop.cycles
@@ -556,7 +555,8 @@ struct LoaderCheck {
                 }
                 clock += UInt64(Apple2Machine.clock / 60)
                 try loop.run(until: clock, finishingTick: true)
-                let clicks = loop.takeSpeaker().clicks
+                let (soundsPlayed, clicks) = loop.takeSpeaker()
+                noted += soundsPlayed.map { GameSounds.name(for: $0) ?? "?" }
                 let quiet = loop.speakerQuiet
                 let samples = stream.samples(clicks, upTo: loop.cycles, quiet: quiet)
                 guard !samples.isEmpty else { continue }
@@ -568,7 +568,7 @@ struct LoaderCheck {
                 let end = quiet ? Double(clicks.last ?? 0) + Double(SpeakerRenderer.settle) * SpeakerRenderer.perSample : Double(loop.cycles)
                 played += clicks.map { ($0, playEnd - (end - Double($0)) / Apple2Machine.clock) }
             }
-            heard.append(played.map(\.cycle))
+            if noted != names { fail("sounds noted: \(noted), not \(names)") }
             // The sounds: clicks less than 20,000 cycles apart.
             var sounds: [ArraySlice<(cycle: UInt64, time: Double)>] = []
             var first = 0
@@ -580,14 +580,13 @@ struct LoaderCheck {
             if sounds.count != names.count { fail("\(sounds.count) sounds played, not \(names.count)") }
             for (name, s) in zip(names, sounds) {
                 let pause = zip(s, s.dropFirst()).map { ($1.time - $0.time) - Double($1.cycle - $0.cycle) / Apple2Machine.clock }.max() ?? 0
-                print(String(format: "  %@ %@: %d clicks, %.0f ms, the longest pause added %.1f ms", off ? "6502  " : "native", name,
+                print(String(format: "  %@: %d clicks, %.0f ms, the longest pause added %.1f ms", name,
                              s.count, Double(s.last!.cycle - s.first!.cycle) / Apple2Machine.clock * 1000, max(pause, 0) * 1000))
-                if pause > 0.001 { fail("\(name) (\(off ? "6502" : "native")) pauses where the original doesn't") }
+                if pause > 0.001 { fail("\(name) pauses where the original doesn't") }
             }
-            print(String(format: "  %@ the player ran dry with the cone at %.3f at most", off ? "6502  " : "native", cut))
+            print(String(format: "  the player ran dry with the cone at %.3f at most", cut))
             if cut > 0.001 { fail("the player ran dry while the cone moved: a click") }
         }
-        if heard[0] != heard[1] { fail("the 6502 PLAY_SOUNDS clicks other than the native") }
     }
 
     /// The menu's natives (`Loader.menuNatives`: DRAW_PICTURE, XOR_BLOCK)

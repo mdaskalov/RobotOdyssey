@@ -62,89 +62,75 @@ enum TextFont: String, CaseIterable, Identifiable {
     private static var metrics: [TextFont: (cap: CGFloat, advance: CGFloat, drop: CGFloat)] = [:]
 }
 
-/// Layer 3 of a page (`PageLayers`): what the routines that draw on it drew
-/// (`LayerItem`), drawn by the Mac at its resolution over the Apple's pixels,
-/// in the order drawn, in the engine's coordinates scaled to the canvas.
+/// Layer 3 of a page (`PageLayers`): what the natives drew (`LayerItem`),
+/// drawn by the Mac at its resolution over layer 2 (the shadow of the page:
+/// the Apple's pixels without them), in the order drawn, in the engine's
+/// coordinates scaled to the canvas.
 ///
-/// * **Texts** (DRAW_TEXT, DRAW_BIG_TEXT) in a modern font (`font`): each
-///   letter in its cell (7 screen pixels, big text 14), its capitals as high
-///   as the Apple's (7 lines, big text 14) on the Apple's baseline (above the
-///   descenders' line, two for big text).  Normal text is white, big text in
-///   its colour; green on the monochrome screen.  The letters are drawn as
-///   `DrawnText.characters` makes them: the Apple's signs as what they are,
-///   an arrow's shaft a line through the cells (the font's ─ widened), an
-///   accent another text draws over a letter in the accented letter.  The
-///   arrows and shafts come from SF Mono (`TextFont.arrows`), ← and →
-///   lowered onto their shafts' line.
-/// * **Sprites, plots and lines** (DRAW_SPRITE, PLOT, HORIZONTAL_LINE,
-///   VERTICAL_LINE) as the Apple's pixels: drawn on layer 2 as their routines
-///   draw them, with what was written between them, in order, and coloured
-///   by the one function that colours the Apple's pixels (`LayerPixels`,
-///   `Screen.image`): the image under this layer (`pixels`).  The same pixels
-///   as with their routines switched off.  What was drawn after a text lies
-///   over it: that image again there (`afterTexts`).  Where new drawings of
-///   the sprites come in.
+/// * **Texts** (DRAW_TEXT, DRAW_BIG_TEXT; the loader's CHAR_OUT) in a modern
+///   font (`font`): each letter in its cell (7 screen pixels, big text 14),
+///   its capitals as high as the Apple's (7 lines, big text 14) on the
+///   Apple's baseline (above the descenders' line, two for big text).
+///   Normal text is white, big text in its colour; green on the monochrome
+///   screen.  The letters are drawn as `DrawnText.characters` makes them:
+///   the Apple's signs as what they are, an arrow's shaft a line through the
+///   cells (the font's ─ widened), an accent another text draws over a
+///   letter in the accented letter.  The arrows and shafts come from SF Mono
+///   (`TextFont.arrows`), ← and → lowered onto their shafts' line.
+/// * **Sprites** (DRAW_SPRITE) as their bits: each set bit two pixels across
+///   and a line high, filled in the colour its patterns show
+///   (`Screen.colour`), without the Apple's colour fringes; the bits not set
+///   are transparent: what is under the sprite shows.
 struct NativeLayer: View, Equatable {
     /// The texts' font.
     static let font = TextFont.sfMonoMedium
 
     let items: [LayerItem]
-    /// The Apple's pixels of layers 2 and 3 (`LayerPixels`), the image under
-    /// this layer.
-    let pixels: CGImage?
-    /// By dot, how many texts came before what was drawn there
-    /// (`LayerPixels.afterTexts`).
-    let afterTexts: [UInt8]
     let mono: Bool
-
-    static func == (a: NativeLayer, b: NativeLayer) -> Bool {
-        a.mono == b.mono && a.pixels === b.pixels && a.items == b.items && a.afterTexts == b.afterTexts
-    }
 
     var body: some View {
         Canvas { context, size in
             let scale = CGSize(width: size.width / CGFloat(HiresScreen.width), height: size.height / CGFloat(HiresScreen.height))
             let texts = items.compactMap { item -> DrawnText? in if case .text(let t) = item { t } else { nil } }
-            guard !texts.isEmpty else { return }
             let characters = DrawnText.characters(texts)
-            let over = drawnAfter(size: size)
-            let image = pixels.map { Image(decorative: $0, scale: 1).interpolation(.none) }
-            for (t, text) in texts.enumerated() {
-                draw(text, characters[t], in: context, scale: scale)
-                // What was drawn after this text and before the next: over it.
-                if t + 1 < over.count, !over[t + 1].isEmpty, let image {
-                    var c = context
-                    c.clip(to: over[t + 1])
-                    c.draw(image, in: CGRect(origin: .zero, size: size))
+            var t = 0
+            for item in items {
+                switch item {
+                case .text(let text):
+                    draw(text, characters[t], in: context, scale: scale)
+                    t += 1
+                case .sprite(let sprite):
+                    draw(sprite, in: context, scale: scale)
                 }
             }
         }
         .allowsHitTesting(false)
     }
 
-    /// The dots drawn after each number of texts: [n] those after n texts
-    /// (from 1), each run of them on a line one rectangle.
-    private func drawnAfter(size: CGSize) -> [Path] {
-        guard !afterTexts.isEmpty else { return [] }
-        let w = HiresScreen.dotsPerLine
-        let scale = CGSize(width: size.width / CGFloat(w), height: size.height / CGFloat(HiresScreen.height))
-        var paths: [Path] = []
-        for line in 0 ..< HiresScreen.height {
-            let row = line * w
-            var p = 0
-            while p < w {
-                let n = Int(afterTexts[row + p])
-                var end = p + 1
-                while end < w, afterTexts[row + end] == afterTexts[row + p] { end += 1 }
-                if n > 0 {
-                    while paths.count <= n { paths.append(Path()) }
-                    paths[n].addRect(CGRect(x: CGFloat(p) * scale.width, y: CGFloat(line) * scale.height,
-                                            width: CGFloat(end - p) * scale.width, height: scale.height))
-                }
-                p = end
+    /// A sprite's set bits, two pixels a bit (bit 6 on the left), row 0 at
+    /// the bottom; half a pixel to the right with the palette bit, as the
+    /// Apple shows its bytes.
+    private func draw(_ sprite: LayerSprite, in context: GraphicsContext, scale: CGSize) {
+        let rgb = mono ? Screen.monoRGB
+            : Screen.colour(patternEven: sprite.patternEven, patternOdd: sprite.patternOdd) ?? .init(r: 0, g: 0, b: 0)
+        let shift: CGFloat = sprite.patternEven & 0x80 != 0 ? 0.5 : 0
+        var path = Path()
+        for (r, bits) in sprite.rows.enumerated() where bits != 0 {
+            let line = HiresScreen.height - 1 - (sprite.y + r)
+            guard line >= 0 else { continue }
+            var k = 6
+            while k >= 0 {
+                guard bits >> k & 1 != 0 else { k -= 1; continue }
+                // A run of set bits: one rectangle.
+                var end = k
+                while end > 0, bits >> (end - 1) & 1 != 0 { end -= 1 }
+                let x = CGFloat(2 * sprite.x + 2 * (6 - k)) + shift
+                path.addRect(CGRect(x: x * scale.width, y: CGFloat(line) * scale.height,
+                                    width: CGFloat(2 * (k - end + 1)) * scale.width, height: scale.height))
+                k = end - 1
             }
         }
-        return paths
+        context.fill(path, with: .color(colour(rgb)))
     }
 
     private func colour(_ rgb: Screen.RGB) -> Color {

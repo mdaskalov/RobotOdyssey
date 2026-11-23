@@ -172,6 +172,8 @@ frames and ticks are identical with and without natives.
 
 ## Natives
 
+> **Branch `layers` (2026‑11‑23):** `Native` is reduced to the three natives that draw on the native layer (DRAW_TEXT, DRAW_BIG_TEXT, DRAW_SPRITE: a name, the routine and what it draws, `item`); `Engine`, `Natives<Map>`, `Native.Flags` and the Swift ports are removed, and so is `native_check`. The maps keep every symbol.
+
 `Natives.all` (Natives/Natives.swift; the ports beside it in RobotOdyssey/Natives)
 lists each native of an engine: the routine it takes over, the routines it reproduces
 besides (`uses` – what it calls or falls into, e.g. READ_INPUT uses the
