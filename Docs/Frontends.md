@@ -128,7 +128,9 @@ Rebuilt 2026‑11‑23 (branch `layers`, the user's design) on Apple2Kit's
 shadow of the pages and traced natives. Every engine routine runs as the
 original 6502 code – memory, registers and cycles are the original's, the
 ticks as long as on the Apple – and only the drawing of three routines is
-the Mac's. The canvas shows each page as three layers:
+the Mac's. The canvas shows each page as four layers (reworked 2026‑11‑24,
+the user's design: the natives draw on a RAM of their own, as the code
+draws on main RAM):
 
 1. **The page**, in memory: byte for byte the original's. Not shown in the
    canvas; it is what the game, the thumbnails and the map see.
@@ -136,32 +138,41 @@ the Mac's. The canvas shows each page as three layers:
    second copy of the pages that every write of the 6502 code reaches too,
    byte for byte, but those of a native's code. Shown as the Apple's pixels
    (`Screen.image`).
-3. **The native layer** (`PageLayers.items`, `LayerItem`): what the natives
-   drew, as what it is – a text, a sprite with its rows, position and
-   colour – drawn by the Mac over the shadow (`NativeLayer`, a Canvas in the
-   engine's coordinates scaled to the canvas), in the order drawn.
+3. **The texts** (`PageLayers.texts`, `DrawnText`): what the text natives
+   drew, as texts, drawn by the Mac over the shadow in a modern font
+   (`NativeLayer`, a Canvas in the engine's coordinates scaled to the
+   canvas), in the order drawn.
+4. **The native page** (`PageLayers.ram`, `NativePage`): the sprites and
+   the robots, drawn by their natives on the native RAM – 64K laid out as
+   main memory, its hi-res pages the natives' own, the rest a copy of main
+   memory taken where a robot native starts (`PageLayers.withRAM`) – byte
+   for byte as the code draws them on the page, on black. Over the texts.
 
-Each page (1 and 2) has its own layer 3; the shadow holds both pages. The
-canvas shows the page on screen (`Machine.shownFrame`).
+Each page (1 and 2) has its own layers 3 and 4; the shadow and the native
+RAM hold both pages. The canvas shows the page on screen
+(`Machine.shownFrame`, `PageFrame`).
 
 * **The natives** (`Native.all`): DRAW_TEXT ($A2EA, `DrawnText`; not for
   big text), DRAW_BIG_TEXT ($A3E1, reached by DRAW_TEXT's jump for style 2)
-  and DRAW_SPRITE ($AF1F, `LayerSprite`). Each is a traced native that
-  ignores graphics (`Apple2Machine.addNative`, `.ignoresGraphics`): at its
-  entry the item is read from the parameters; the routine's code runs up to
-  its RTS, its writes kept out of the shadow; the item goes on layer 3 of
-  the page the engine draws on (LINE_HIGH_TABLE's). The natives inside one
+  and DRAW_SPRITE ($AF1F, `PageLayers.drawSprite`). Each is a traced
+  native that ignores graphics (`Apple2Machine.addNative`,
+  `.ignoresGraphics`): at its entry it draws from the parameters
+  (`Native.draw`) on the layers of the page the engine draws on
+  (LINE_HIGH_TABLE's) – a text on layer 3, a sprite on the native page –
+  then the routine's code runs up to its RTS, its writes kept out of the
+  shadow. The natives inside one
   (big text's letters are DRAW_SPRITE's, the robots' sprites) run as its
   code. Its cycles count (no `.ignoresCycles`).
 * **The robots** (the user, 2026‑11‑23: their animations were hidden under
   their bodies, the window's and the bar's plots and lines on the shadow):
   DRAW_ROBOTS and DRAW_ROBOT_INTERIOR of each engine (`Native.all(variant)`,
   left out where their code or that of the drawing routines they call
-  differs), their item made by the Swift port of the robot drawing from
-  main (`RobotDrawing`, `RobotDrawing+Graphics`) run on a copy of memory:
-  it draws on the copy's page as the code draws, byte for byte, and notes
-  the bits it writes (`LayerBytes`: the bits and their values). The
-  original code then runs on the machine as ever. `Data/robot_check.sh`
+  differs), drawn by the Swift port of the robot drawing from main
+  (`RobotDrawing`, `RobotDrawing+Graphics`) run on the native RAM: it
+  draws on the native page as the code draws on the page, byte for byte,
+  over the sprites drawn before it (2.9 µs a call on a 64K copy with the
+  bits noted before 2026‑11‑24, 0.7 µs now). The original code then runs on
+  the machine as ever. `Data/robot_check.sh`
   compares the port with the code: in every world 1000 calls with the
   robots' state made up at random, memory the same and every bit the code
   changed on the page noted (0 failures, 2026‑11‑23).
@@ -169,10 +180,13 @@ canvas shows the page on screen (`Machine.shownFrame`).
   the routine draws on the shadow as on the page, the Apple's pixels. From
   the next call. The other drawing routines (PLOT, the lines, the tiles)
   always draw on the shadow.
-* **Stacking:** layer 3 lies over the shadow, all of it (the user,
-  2026‑11‑23: "6502 rendered graphics then native drawings above"). What the
-  6502 code draws over a native's drawing afterwards lies under it.
-* **When:** a page's layer 3 is emptied where its drawing starts
+* **Stacking:** the shadow, the texts, the native page (the user,
+  2026‑11‑24: "native ram, text, sprites and robots"); the natives' layers
+  over the shadow, all of them (2026‑11‑23: "6502 rendered graphics then
+  native drawings above"). What the 6502 code draws over a native's drawing
+  afterwards lies under it. Sprites lie over every text, not only over
+  those drawn before them.
+* **When:** a page's layers 3 and 4 are emptied where its drawing starts
   (DRAW_ROOM_TILES draws all of it). The machine keeps the layers while a
   world runs (`GameLoop.keepsLayers`); the loader has its own (Loader.md:
   CHAR_OUT). Copies of the machine keep them (the previews).
@@ -187,15 +201,19 @@ canvas shows the page on screen (`Machine.shownFrame`).
   into it. The arrows and their shafts come from SF Mono.
 * **Sprites and robots** as the Apple shows them in the display mode
   (Color, Color Filled, Mono; the user, 2026‑11‑23: "look like the original
-  in the corresponding mode"): each run of them between texts is drawn in
-  order on a black page of its own (a sprite as DRAW_SPRITE draws it,
-  `LayerSprite.draw`; a robot's bits over what is there, so its window and
-  bar lie over its body) and shown by Apple2Kit's hi-res renderer as an
-  overlay (`Screen.overlay`), every black dot transparent (the user,
+  in the corresponding mode"): the native page (a sprite as DRAW_SPRITE
+  draws it, a robot's window and bar over its body as the code draws them)
+  shown by Apple2Kit's hi-res renderer as an overlay (`Screen.overlay`,
+  made once a frame by the viewer's model, `NativeDrawing`, not in the
+  Canvas), every black dot transparent (the user,
   2026‑11‑23: "everything what's black should be transparent": a sprite's
   black pattern pixels, the blanks under the robots' windows). Fringes,
-  gaps and the half-pixel shift are the Apple's; one bitmap per run, so no
-  seams between sprites at any scale. Next to the shadow's own pixels the
+  gaps and the half-pixel shift are the Apple's; one bitmap, so no seams
+  between sprites at any scale. DRAW_SPRITE's palette bit in the empty byte
+  after a row goes where the native page's byte is 0, as on the Apple
+  where the page's is: next to a background the robots' sprites set it
+  where the old copy of memory didn't – no pixel differs (the overlays of
+  300 lab ticks in every mode, 2026‑11‑24). Next to the shadow's own pixels the
   colours are as on a black page.
 * Checked: memory and cycles the same with the layers kept, without them,
   and with the natives switched off, 120 ticks in every world (a scratch

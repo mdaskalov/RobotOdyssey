@@ -32,7 +32,8 @@ nonisolated extension RobotDrawing {
     }
 
     /// screen = (screen AND keep) OR set, the engine's way of changing
-    /// pixels: the bits not kept and those set noted as written (`written`;
+    /// pixels: the bits not kept and those set noted as written (`written`, if
+    /// noted;
     /// PLOT keeps the palette bit and ORs it in).
     private func merge(_ a: Int, keep: UInt8, set: UInt8) {
         m[a] = (m[a] & keep) | set
@@ -46,7 +47,9 @@ nonisolated extension RobotDrawing {
     }
 
     /// `bits` of the byte at `a` written: noted where it is in the page.
+    @inline(__always)
     private func note(_ a: Int, _ bits: UInt8) {
+        guard let written else { return }
         let offset = (a & 0xFFFF) - pageBase
         if offset >= 0 && offset < PageLayers.pageSize { written[offset] |= bits }
     }

@@ -62,10 +62,40 @@ enum TextFont: String, CaseIterable, Identifiable {
     private static var metrics: [TextFont: (cap: CGFloat, advance: CGFloat, drop: CGFloat)] = [:]
 }
 
-/// Layer 3 of a page (`PageLayers`): what the natives drew (`LayerItem`),
-/// drawn by the Mac at its resolution over layer 2 (the shadow of the page:
-/// the Apple's pixels without them), in the order drawn, in the engine's
-/// coordinates scaled to the canvas.
+/// What the canvas draws of a page's layers 3 and 4 (`PageLayers`): the
+/// natives' texts, and their page (the sprites and the robots) as an image
+/// made once per frame, as the Apple shows it in the screen's style: colour
+/// fringes, gaps and the half-pixel shift as the Apple's (green on the
+/// monochrome screen), every black dot transparent (Apple2Kit's
+/// `Screen.overlay`).
+struct NativeDrawing: Equatable {
+    let texts: [DrawnText]
+    /// Layer 4's lines with anything on them, as an image, and which lines they are.
+    let page: (image: CGImage, lines: Range<Int>)?
+
+    static let empty = NativeDrawing(texts: [], page: nil)
+
+    var isEmpty: Bool { texts.isEmpty && page == nil }
+
+    init(texts: [DrawnText], page: (image: CGImage, lines: Range<Int>)?) {
+        self.texts = texts
+        self.page = page
+    }
+
+    /// `frame`'s layers 3 and 4 as the canvas shows them in `style`.
+    init(_ frame: PageFrame, style: Screen.Style) {
+        texts = frame.texts
+        page = frame.natives.flatMap { n in Screen.overlay(n.screen, lines: n.lines, style: style).map { ($0, n.lines) } }
+    }
+
+    static func == (a: NativeDrawing, b: NativeDrawing) -> Bool {
+        a.texts == b.texts && a.page?.image === b.page?.image && a.page?.lines == b.page?.lines
+    }
+}
+
+/// Layers 3 and 4 of a page (`NativeDrawing`), drawn by the Mac over layer 2
+/// (the shadow of the page: the Apple's pixels without the natives'
+/// drawings), in the engine's coordinates scaled to the canvas:
 ///
 /// * **Texts** (DRAW_TEXT, DRAW_BIG_TEXT; the loader's CHAR_OUT) in a modern
 ///   font (`font`): each letter in its cell (7 screen pixels, big text 14),
@@ -77,18 +107,14 @@ enum TextFont: String, CaseIterable, Identifiable {
 ///   cells (the font's ─ widened), an accent another text draws over a
 ///   letter in the accented letter.  The arrows and shafts come from SF Mono
 ///   (`TextFont.arrows`), ← and → lowered onto their shafts' line.
-/// * **Sprites** (DRAW_SPRITE) and the **robots** (DRAW_ROBOTS: the bits
-///   it wrote, `LayerBytes`) as the Apple shows them in the screen's
-///   `style`: each run of them between texts drawn in order on a black page
-///   of its own (as DRAW_SPRITE draws a sprite, `LayerSprite.draw`), shown
-///   by Apple2Kit's hi-res renderer (`Screen.overlay`): colour fringes,
-///   gaps and the half-pixel shift as the Apple's (green on the monochrome
-///   screen), every black dot transparent.
+/// * Over them the **native page**: the sprites (DRAW_SPRITE) and the
+///   robots (DRAW_ROBOTS, DRAW_ROBOT_INTERIOR) as the natives drew them on
+///   the native RAM, black transparent.
 struct NativeLayer: View, Equatable {
     /// The texts' font.
     static let font = TextFont.sfMonoMedium
 
-    let items: [LayerItem]
+    let natives: NativeDrawing
     let style: Screen.Style
 
     private var mono: Bool { style == .monochrome }
@@ -96,51 +122,17 @@ struct NativeLayer: View, Equatable {
     var body: some View {
         Canvas { context, size in
             let scale = CGSize(width: size.width / CGFloat(HiresScreen.width), height: size.height / CGFloat(HiresScreen.height))
-            let texts = items.compactMap { item -> DrawnText? in if case .text(let t) = item { t } else { nil } }
-            let characters = DrawnText.characters(texts)
-            var t = 0
-            var drawings: [LayerItem] = []
-            for item in items {
-                if case .text(let text) = item {
-                    draw(drawings, in: context, size: size)
-                    drawings = []
-                    draw(text, characters[t], in: context, scale: scale)
-                    t += 1
-                } else {
-                    drawings.append(item)
-                }
+            for (text, characters) in zip(natives.texts, DrawnText.characters(natives.texts)) {
+                draw(text, characters, in: context, scale: scale)
             }
-            draw(drawings, in: context, size: size)
+            if let page = natives.page {
+                let lineHeight = size.height / CGFloat(HiresScreen.height)
+                context.draw(Image(decorative: page.image, scale: 1).interpolation(.none),
+                             in: CGRect(x: 0, y: CGFloat(page.lines.lowerBound) * lineHeight,
+                                        width: size.width, height: CGFloat(page.lines.count) * lineHeight))
+            }
         }
         .allowsHitTesting(false)
-    }
-
-    /// Sprites and robots drawn one after the other, on a page of their
-    /// own, as the Apple shows it in `style`, black transparent.
-    private func draw(_ drawings: [LayerItem], in context: GraphicsContext, size: CGSize) {
-        guard !drawings.isEmpty else { return }
-        var screen = HiresScreen()
-        var top = HiresScreen.height, bottom = 0
-        for item in drawings {
-            let lines: Range<Int>
-            switch item {
-            case .sprite(let sprite):
-                sprite.draw(on: &screen)
-                lines = sprite.lines
-            case .bytes(let bytes):
-                bytes.draw(on: &screen)
-                lines = bytes.lines
-            case .text:
-                continue
-            }
-            guard !lines.isEmpty else { continue }
-            top = min(top, lines.lowerBound)
-            bottom = max(bottom, lines.upperBound)
-        }
-        guard top < bottom, let image = Screen.overlay(screen, lines: top ..< bottom, style: style) else { return }
-        let lineHeight = size.height / CGFloat(HiresScreen.height)
-        context.draw(Image(decorative: image, scale: 1).interpolation(.none),
-                     in: CGRect(x: 0, y: CGFloat(top) * lineHeight, width: size.width, height: CGFloat(bottom - top) * lineHeight))
     }
 
     private func colour(_ rgb: Screen.RGB) -> Color {

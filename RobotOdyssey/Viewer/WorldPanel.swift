@@ -399,18 +399,17 @@ private struct WallType: Identifiable {
 
     /// The colours of the used rooms' walls and floors (but code rooms'), in order.
     static func all(in world: World) -> [WallType] {
-        let renderer = RoomRenderer(world: world)
         var types: [Int: WallType] = [:]
         let base = GameSymbols.address(\.roomWalls)
         for r in 0 ..< World.roomCount where world.codeRooms[r] == nil && world.isRoomUsed(r) {
             let bytes = world.mem[base + r * 30 ..< base + r * 30 + 30]
             if bytes.contains(where: { $0 != 0 }) {
                 let c = Int(world.mem[\.roomWallColour, r])
-                types[c, default: WallType(id: c, pattern: renderer.colour(c))].walls.append(r)
+                types[c, default: WallType(id: c, pattern: world.colourPattern(c))].walls.append(r)
             }
             if bytes.contains(where: { $0 != 0xFF }) {
                 let c = Int(world.mem[\.roomFloorColour, r])
-                types[c, default: WallType(id: c, pattern: renderer.colour(c))].floors.append(r)
+                types[c, default: WallType(id: c, pattern: world.colourPattern(c))].floors.append(r)
             }
         }
         return types.values.sorted { $0.id < $1.id }

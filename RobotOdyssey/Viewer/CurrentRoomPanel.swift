@@ -133,7 +133,7 @@ struct Sidebar: View {
 
     /// A floor or wall colour with its tiles, as the world panel's wall types show them.
     private func colourRow(_ world: World, _ label: String, _ colour: Int) -> some View {
-        let pattern = RoomRenderer(world: world).colour(colour)
+        let pattern = world.colourPattern(colour)
         return LabeledContent(label) {
             HStack(spacing: 8) {
                 Text(hex(colour)).monospaced()

@@ -410,7 +410,7 @@ struct LoaderCheck {
         func cell(_ bytes: [UInt8], column: Int, top: Int) -> [UInt8] { (0 ..< 8).map { bytes[(top + $0) * 40 + column] } }
         var inLetters = Set<Int>()                  // screen byte indices
         var letters = 0
-        for case .text(let text) in frame.items {
+        for text in frame.texts {
             for l in text.letters {
                 letters += 1
                 let column = l.x / 7, top = 191 - l.y - 7

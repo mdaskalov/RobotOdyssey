@@ -3,28 +3,31 @@ import Foundation
 import MOS6502
 
 /// The engine's robot drawing (Docs/Robots.md), ported to Swift from the 6502
-/// code, for the robots on the native layer: the outside of every robot in
-/// the current room (DRAW_ROBOTS) and the inside of the robot whose
-/// interior is the current room (DRAW_ROBOT_INTERIOR), with the drawing
-/// routines they call (`RobotDrawing+Graphics`).
+/// code, for the robots on the native page (`PageLayers`): the outside of
+/// every robot in the current room (DRAW_ROBOTS) and the inside of the
+/// robot whose interior is the current room (DRAW_ROBOT_INTERIOR), with the
+/// drawing routines they call (`RobotDrawing+Graphics`).
 ///
-/// It runs where the routine starts, on a copy of memory (`item`): the
-/// original code then runs on the machine as ever, memory, registers and
-/// cycles the original's.  The port draws on the copy's page as the code
-/// draws on the page, byte for byte, and notes every bit it writes there
-/// (`written`): those bits are the robots on layer 3 (`LayerBytes`).
+/// It runs where the routine starts, on the native RAM (`PageLayers.ram`):
+/// the original code then runs on the machine as ever, memory, registers
+/// and cycles the original's.  The native RAM is main memory but for its
+/// hi-res pages, the natives' own: the port draws there as the code draws
+/// on the page, byte for byte, over the sprites drawn before it.  The
+/// robot check (Data/robot_check.swift) runs it on a copy of memory and
+/// notes every bit it writes to the page (`written`).
 ///
 /// The three engines run the same code with the variables, tables and
 /// sprites elsewhere (each engine's symbols have them, `EngineSymbols` the
 /// names); the levels' has a fourth robot and resets the rainbow's step
 /// before every draw.
 nonisolated struct RobotDrawing<Map: EngineSymbols> {
-    /// The copy of memory, by the engine's names.
+    /// The memory it runs on, by the engine's names.
     let m: RAM<Map>
     /// Where the page the engine draws on starts ($2000 or $4000).
     let pageBase: Int
-    /// For each byte of that page (as in memory), the bits written to it.
-    let written: UnsafeMutablePointer<UInt8>
+    /// For each byte of that page (as in memory), the bits written to it;
+    /// nil: not noted.
+    let written: UnsafeMutablePointer<UInt8>?
 
     /// The world's engine: the robot drawing differs a little between them.
     var build: EngineBuild { m.map.build }
@@ -32,12 +35,14 @@ nonisolated struct RobotDrawing<Map: EngineSymbols> {
     /// The address of world sprite `n` (SPRITES, 16 rows each).
     func sprite(_ n: Int) -> Int { m.sprites.address + 16 * n }
 
-    /// What `draw` draws on the page the engine draws on, run on a copy
-    /// of `mem` by `map`'s names: the bits it writes; nil: none.
-    static func item(_ mem: [UInt8], _ map: Map, _ draw: (RobotDrawing) -> Void) -> LayerItem? {
-        var copy = mem
-        let (written, base) = run(&copy, map, draw)
-        return LayerBytes(mask: written, page: copy[base ..< base + PageLayers.pageSize]).map(LayerItem.bytes)
+    /// Runs `draw` by `map`'s names on `layers`' native RAM, main memory
+    /// `mem` but for its pages: it draws on the native page of the page the
+    /// engine draws on.
+    static func draw(_ mem: [UInt8], on layers: PageLayers, _ map: Map, _ draw: (RobotDrawing) -> Void) {
+        let base = 0x2000 + PageLayers.page(lineHigh: mem[mem[\.lineHighTable]]) * PageLayers.pageSize
+        layers.withRAM(memory: mem) { ram in
+            draw(RobotDrawing(m: RAM(ram, map: map), pageBase: base, written: nil))
+        }
     }
 
     /// Runs `draw` on `mem` by `map`'s names: the bits it wrote to each byte

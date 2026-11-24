@@ -15,6 +15,7 @@ faithful Swift version.
 | [Loader.md](Loader.md) | the loader in the app: boot stage 2, the loader and the menu as 6502 code with a native boot, RWTS and disk drive; the storage disk; following the game into the next world |
 | [Symbols.md](Symbols.md) | the symbol maps: how the code is shared between worlds and versions, names and addresses, the loader's code check, mapping a new routine, the `.sym` files in Mariani's debugger |
 | [Frontends.md](Frontends.md) | plan: switches for the natives with a live check against the original, the native layer (the Mac drawing the texts, sprites, plots and lines over the rest of the page) beside the Apple's, modern sound |
+| [Codebase.md](Codebase.md) | the Swift sources: packages and targets, each folder and file, how a room gets from the disks to the canvas, what was cleaned up and what is left |
 | [../Data/README.md](../Data/README.md) | the Python tools, extracted data, Mariani symbol files |
 
 ## Current status (2026‑11‑01)
@@ -78,13 +79,13 @@ faithful Swift version.
   DRAW_SPRITE; the Swift ports of movement, input, the robot drawing,
   PLAY_SOUNDS and the plots and lines are removed, with `native_check` and
   `layer_check`. The loader's natives stay.
-* **The native layer** (Frontends.md): each page in three layers – the page
+* **The native layer** (Frontends.md): each page in four layers – the page
   as the game drew it, its shadow (the page without the natives' drawings,
-  the Apple's pixels) and the natives' drawings drawn by the Mac at its
-  resolution over it, in the game's order: the texts in a modern monospaced
-  font (SF Mono Medium) at the Apple's letter size, the sprites as their
-  bits in their colour, without the Apple's fringes, transparent between
-  them. Each has its switch in *Native routines*, marked; off, the Apple's
+  the Apple's pixels), the natives' texts drawn by the Mac at its
+  resolution in a modern monospaced font (SF Mono Medium) at the Apple's
+  letter size, and over them the native page: the sprites and robots as
+  their natives draw them on a RAM of their own (2026‑11‑24), shown as the
+  Apple shows them in the display mode, black transparent. Each has its switch in *Native routines*, marked; off, the Apple's
   pixels.
 * **Sound** (Sound.md): PLAY_SOUNDS runs as the original 6502 code (on
   main a native until 2026‑11‑23), its clicks recorded to the cycle; the
@@ -384,8 +385,8 @@ sidebar's *Game* ▸ *Drive* shows the disk in the drive and can insert another.
 stops inside a tick that waits for a key. *Sound* plays the game's sounds
 (the game stops while one plays, as on the Apple; Ctrl‑S is the game's own
 switch), and the status shows the last one. Code rooms, and rooms the
-world's code fails to draw, are drawn by `RoomRenderer` (tiles, texts,
-objects, wires).
+world's code fails to draw, are drawn by the engine's room routines alone
+(tiles, texts, objects) as 6502 code (`GameScreen.drawRoomOnly`).
 
 The Mac app has one window (`RobotOdyssey.swift`, closing it quits) and the
 menus of Apple2Emu (`GameCommands`): File – Open Disk Images… (⌘O), Close

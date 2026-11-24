@@ -1,10 +1,10 @@
 import Apple2Kit
 import Foundation
 
-/// The speaker (Apple2Kit's `SpeakerRenderer`) playing what the native
-/// PLAY_SOUNDS (`Sound.Played`) reports, to the cycle as the original makes
-/// its clicks.  The 6502 code's clicks stream (`GameLoop.takeSpeaker`,
-/// `SpeakerStream`).
+/// The speaker (Apple2Kit's `SpeakerRenderer`) playing sounds played alone
+/// (`Sound.play`, `Sound.Played`): PLAY_SOUNDS' clicks as the 6502 code
+/// makes them, to the cycle.  The running game's clicks stream instead
+/// (`GameLoop.takeSpeaker`, `SpeakerStream`).
 nonisolated extension SpeakerRenderer {
     /// Mono samples of `sounds`, each at its cycle from the first one's
     /// start, until the last one ends and the cone settles.

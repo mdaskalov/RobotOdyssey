@@ -128,18 +128,6 @@ nonisolated struct World: Identifiable {
         return order
     }
 
-    /// Objects exactly as the engine draws them (DRAW_ROOM_OBJECTS): the
-    /// room's list from ROOM_FIRST_OBJECT until $FF, at most 255 objects.
-    func drawList(_ room: Int) -> [Int] {
-        var order: [Int] = []
-        var o = m(\.roomFirstObject, room)
-        while o != World.noObject, order.count < 255 {
-            order.append(o)
-            o = m(\.objNext, o)
-        }
-        return order
-    }
-
     /// 16 rows, row 0 at the bottom; bit 6 is the leftmost of 7 pixels.
     func sprite(_ n: Int) -> ArraySlice<UInt8> {
         let base = GameSymbols.address(\.sprites) + (n & 0x3F) * 16
@@ -159,11 +147,10 @@ nonisolated struct World: Identifiable {
                     by: Int(mem[wireTable(\.wireBY) + o]), colour: m(\.objColour, o))
     }
 
-    /// Wire of a loose wire object $D1-$DF (PIN_LINE... in the levels).
-    func looseWire(_ o: Int) -> (ax: Int, ay: Int, bx: Int, by: Int)? {
-        let w = wireTable(\.wireTo) + 0x466 + o
-        guard mem[w] != 0 else { return nil }
-        return (Int(mem[w + 0x0F]), Int(mem[w + 0x2D]), Int(mem[w + 0x1E]), Int(mem[w + 0x3C]))
+    /// Colour `c`'s 4 tile pattern bytes (COLOUR_PATTERN0-3; DRAW_ROOM_TILES:
+    /// pattern[b % 4] on even lines, [(b + 2) % 4] on odd ones).
+    func colourPattern(_ c: Int) -> [UInt8] {
+        [\GameSymbols.colourPattern0, \.colourPattern1, \.colourPattern2, \.colourPattern3].map { mem[$0, c & 0x1F] }
     }
 
     /// The player (object 0) and what moves with it: HELD_OBJECT, the root of

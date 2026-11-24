@@ -73,10 +73,10 @@ nonisolated final class GameLoop {
     /// world's first tick.
     var mouse = false
     /// The machine keeps the canvas's layers of the pages while a world runs
-    /// (`Machine.layers`, `PageLayers`: the shadow and the native layer),
+    /// (`Machine.layers`, `PageLayers`: the shadow, the texts and the native page),
     /// from the next world's start on, and while the loader runs, its texts
     /// on layer 3 (`Machine.keepLoaderLayers`).  They change nothing in
-    /// memory; the viewer shows layers 2 and 3.
+    /// memory; the viewer shows layers 2 to 4.
     var keepsLayers = true {
         didSet {
             guard keepsLayers != oldValue else { return }
@@ -163,9 +163,6 @@ nonisolated final class GameLoop {
     /// Main RAM as the CPU sees it, and language card bank 1.
     var memory: [UInt8] { machine.apple.cpu.mem }
     var bank1: [UInt8] { machine.bank1 }
-
-    /// Cycles run in the current tick so far.
-    var cyclesIntoTick: UInt64 { machine.apple.cpu.cycles - tickStart.apple.cpu.cycles }
 
     /// The hi-res page on screen.
     func screen() -> HiresScreen { machine.apple.hiresScreen() }

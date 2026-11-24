@@ -8,11 +8,19 @@ import Foundation
 /// 1. the page in memory, as the game drew it: byte for byte the original's;
 /// 2. the shadow of the page (Apple2Kit's `Apple2Machine.shadow`): the page
 ///    as the 6502 code drew it, byte for byte, but for the natives' drawings;
-/// 3. the native layer: those drawings as what they draw (`items`, in the
-///    order drawn), drawn by the Mac at its resolution over layer 2.
+/// 3. the texts the natives drew (`texts`), drawn by the Mac in a modern
+///    font over layer 2;
+/// 4. the native page: the page of the native RAM (`ram`), where the
+///    sprites and the robots are drawn as the code draws them on the page
+///    in memory, on black (transparent on the canvas), over layer 3.
 ///
-/// A page's layer 3 is emptied where its drawing starts (DRAW_ROOM_TILES
-/// draws all of it; the loader's CLEAR_SCREEN clears page 1).
+/// The native RAM is 64K laid out as main memory: its hi-res pages are the
+/// natives' own, the rest a copy of main memory as it was when a native last
+/// ran on it (`withRAM`): a port of the engine's code (`RobotDrawing`) runs
+/// on it as the code runs on memory.
+///
+/// A page's layers 3 and 4 are emptied where its drawing starts
+/// (DRAW_ROOM_TILES draws all of it; the loader's CLEAR_SCREEN clears page 1).
 ///
 /// The loader's texts own their cells (`textsOwnCells`): CHAR_OUT writes a
 /// letter's whole cell (7 × 8), where the game's DRAW_TEXT ORs its letters
@@ -21,8 +29,12 @@ import Foundation
 /// space over it, the input's cursor, a clear, a picture) it is gone from
 /// layer 3, its cell on layer 2 as memory has it: the Apple's pixels.
 nonisolated final class PageLayers {
-    /// Layer 3 of page 1 and page 2.
-    private(set) var items: [[LayerItem]] = [[], []]
+    /// Layer 3 of page 1 and page 2, in the order drawn.
+    private(set) var texts: [[DrawnText]] = [[], []]
+    /// The native RAM (64K); its pages are layer 4.
+    private(set) var ram = [UInt8](repeating: 0, count: 0x10000)
+    /// Whether anything was drawn on a page's layer 4 since it was emptied.
+    private var drawn = [false, false]
     /// A normal text's letters own their cells (the loader's), not only
     /// their pixels (the game's).
     let textsOwnCells: Bool
@@ -36,7 +48,9 @@ nonisolated final class PageLayers {
 
     func copy() -> PageLayers {
         let c = PageLayers(textsOwnCells: textsOwnCells)
-        c.items = items
+        c.texts = texts
+        c.ram = ram                 // shared till either writes
+        c.drawn = drawn
         c.letterCells = letterCells
         return c
     }
@@ -46,15 +60,91 @@ nonisolated final class PageLayers {
     /// The page (0 or 1) whose bytes the line high byte `high` is in.
     static func page(lineHigh high: UInt8) -> Int { high >= 0x40 ? 1 : 0 }
 
-    /// A drawing on `page`'s layer 3.
-    func add(_ item: LayerItem, page: Int) {
-        items[page].append(item)
+    /// A text on `page`'s layer 3.
+    func add(_ text: DrawnText, page: Int) {
+        texts[page].append(text)
     }
 
-    /// `page`'s drawing starts again: its layer 3 empty.
+    /// `page`'s drawing starts again: its layers 3 and 4 empty.
     func clear(page: Int) {
-        items[page] = []
+        texts[page] = []
         letterCells[page] = [:]
+        if drawn[page] {
+            let base = 0x2000 + page * PageLayers.pageSize
+            ram.withUnsafeMutableBufferPointer { $0.baseAddress!.advanced(by: base).update(repeating: 0, count: PageLayers.pageSize) }
+            drawn[page] = false
+        }
+    }
+
+    // MARK: the native RAM
+
+    /// Runs `body` on the native RAM, its pages the natives', the rest main
+    /// memory `memory` (64K) as it is now.  It may draw on either page.
+    func withRAM(memory: [UInt8], _ body: (UnsafeMutablePointer<UInt8>) -> Void) {
+        ram.withUnsafeMutableBufferPointer { r in
+            memory.withUnsafeBufferPointer { m in
+                let r = r.baseAddress!, m = m.baseAddress!
+                r.update(from: m, count: 0x2000)
+                (r + 0x6000).update(from: m + 0x6000, count: 0xA000)
+                body(r)
+            }
+        }
+        drawn = [true, true]
+    }
+
+    /// The sprite DRAW_SPRITE is about to draw, as `mem` (main memory) has
+    /// its parameters, drawn on `page`'s layer 4 as DRAW_SPRITE draws it on
+    /// the page: each set bit's two pixels from PATTERN_EVEN/ODD by the
+    /// byte's column (their unset pattern bits black), the palette bit of
+    /// every byte it touches the pattern's, and, at a byte boundary, the
+    /// palette bit of the empty byte after its row.  False where it draws
+    /// nothing (x ≥ $86, y ≥ $B1).
+    func drawSprite(_ mem: [UInt8], page: Int) -> Bool {
+        let x = Int(mem[\.drawX]), y = Int(mem[\.drawY])
+        guard x < 0x86, y < 0xB1 else { return false }
+        let rows = mem[\.spritePointer], patternEven = mem[\.patternEven], patternOdd = mem[\.patternOdd]
+        let first = 2 * x / 7, shift = 2 * x % 7, span = shift == 0 ? 2 : 3
+        let base = 0x2000 + page * PageLayers.pageSize
+        ram.withUnsafeMutableBufferPointer { ram in
+            let ram = ram.baseAddress!
+            for r in 0 ..< 16 {
+                let bits = mem[(rows + r) & 0xFFFF]
+                let line = HiresScreen.height - 1 - (y + r)
+                guard bits != 0, line >= 0 else { continue }
+                let start = ram + base + HiresScreen.lineOffset[line]
+                // The pixels it covers from the first byte's bit 0, 7 a byte.
+                var pixels: UInt32 = 0
+                for i in 0 ..< 7 where bits & (0x40 >> i) != 0 { pixels |= 3 << (shift + 2 * i) }
+                for k in 0 ..< span where first + k < HiresScreen.bytesPerLine {
+                    let m = 0x80 | UInt8(truncatingIfNeeded: pixels >> (7 * k)) & 0x7F
+                    let pattern = (first + k) & 1 == 0 ? patternEven : patternOdd
+                    start[first + k] = start[first + k] & ~m | m & pattern
+                }
+                if shift == 0, first + 2 < HiresScreen.bytesPerLine, start[first + 2] == 0 {
+                    start[first + 2] = 0x80 & patternEven
+                }
+            }
+        }
+        drawn[page] = true
+        return true
+    }
+
+    /// `page`'s layer 4 (nil: nothing drawn on it) and the lines with
+    /// anything on them (top line first).
+    func nativePage(_ page: Int) -> NativePage? {
+        guard drawn[page] else { return nil }
+        let screen = HiresScreen(ram, base: 0x2000 + page * PageLayers.pageSize)
+        var top = HiresScreen.height, bottom = 0
+        screen.bytes.withUnsafeBufferPointer { bytes in
+            for line in 0 ..< HiresScreen.height {
+                let row = UnsafeBufferPointer(rebasing: bytes[line * HiresScreen.bytesPerLine ..< (line + 1) * HiresScreen.bytesPerLine])
+                if row.contains(where: { $0 != 0 }) {
+                    top = min(top, line)
+                    bottom = line + 1
+                }
+            }
+        }
+        return top < bottom ? NativePage(screen: screen, lines: top ..< bottom) : nil
     }
 
     // MARK: texts that own their cells
@@ -67,7 +157,7 @@ nonisolated final class PageLayers {
         removeLetters(cell: key, page: page)
         let offsets = PageLayers.offsets(cell: key)
         for offset in offsets { letterCells[page][offset] = key }
-        items[page].append(.text(DrawnText(letters: [letter])))
+        texts[page].append(DrawnText(letters: [letter]))
         return offsets
     }
 
@@ -98,135 +188,36 @@ nonisolated final class PageLayers {
     /// letters with them).
     private func removeLetters(cell key: Int, page: Int) {
         let x = key & 0xFFFF, y = key >> 16
-        items[page] = items[page].compactMap { item in
-            guard case .text(let text) = item, !text.big, text.letters.contains(where: { $0.x == x && $0.y == y }) else { return item }
+        texts[page] = texts[page].compactMap { text in
+            guard !text.big, text.letters.contains(where: { $0.x == x && $0.y == y }) else { return text }
             let rest = text.letters.filter { $0.x != x || $0.y != y }
-            return rest.isEmpty ? nil : .text(DrawnText(letters: rest))
+            return rest.isEmpty ? nil : DrawnText(letters: rest)
         }
     }
 }
 
-/// A drawing on layer 3: what it draws, in the engine's coordinates.
-nonisolated enum LayerItem: Equatable {
-    case text(DrawnText)
-    case sprite(LayerSprite)
-    case bytes(LayerBytes)
-}
-
-/// A sprite DRAW_SPRITE drew: its 16 rows (row 0 at the bottom), each bit
-/// two pixels across, bit 6 on the left; at (x, y), x in object units (two
-/// pixels), y the bottom row's line counted from the bottom of the screen;
-/// in the colour of PATTERN_EVEN/ODD (the pixels it sets in even and odd
-/// byte columns, bit 7 the palette).
-nonisolated struct LayerSprite: Equatable {
-    let rows: [UInt8]
-    let x, y: Int
-    let patternEven, patternOdd: UInt8
-
-    /// The sprite DRAW_SPRITE is about to draw, in `mem` where it starts;
-    /// nil where it draws nothing (x ≥ $86, y ≥ $B1).
-    init?(_ mem: [UInt8]) {
-        let x = Int(mem[\.drawX]), y = Int(mem[\.drawY])
-        guard x < 0x86, y < 0xB1 else { return nil }
-        let rows = mem[\.spritePointer]
-        self.rows = (0 ..< 16).map { mem[(rows + $0) & 0xFFFF] }
-        self.x = x
-        self.y = y
-        patternEven = mem[\.patternEven]
-        patternOdd = mem[\.patternOdd]
-    }
-
-    /// The lines (top line first) its rows with bits set are on.
-    var lines: Range<Int> {
-        let set = rows.indices.filter { rows[$0] != 0 }
-        guard let low = set.first, let high = set.last else { return 0 ..< 0 }
-        return max(0, HiresScreen.height - 1 - (y + high)) ..< max(0, HiresScreen.height - (y + low))
-    }
-
-    /// Draws it on `screen` as DRAW_SPRITE draws it on the page: each set
-    /// bit's two pixels from PATTERN_EVEN/ODD by the byte's column (their
-    /// unset pattern bits black), the palette bit of every byte it touches
-    /// the pattern's, and, at a byte boundary, the palette bit of the empty
-    /// byte after its row.
-    func draw(on screen: inout HiresScreen) {
-        let first = 2 * x / 7, shift = 2 * x % 7
-        let span = shift == 0 ? 2 : 3
-        for (r, bits) in rows.enumerated() where bits != 0 {
-            let line = HiresScreen.height - 1 - (y + r)
-            guard line >= 0 else { continue }
-            let start = line * HiresScreen.bytesPerLine
-            var masks = [UInt8](repeating: 0x80, count: span)
-            for i in 0 ..< 7 where bits & (0x40 >> i) != 0 {
-                for q in [shift + 2 * i, shift + 2 * i + 1] { masks[q / 7] |= 1 << (q % 7) }
-            }
-            for (k, m) in masks.enumerated() where first + k < HiresScreen.bytesPerLine {
-                let b = start + first + k, pattern = (first + k) & 1 == 0 ? patternEven : patternOdd
-                screen.bytes[b] = screen.bytes[b] & ~m | m & pattern
-            }
-            if shift == 0, first + 2 < HiresScreen.bytesPerLine, screen.bytes[start + first + 2] == 0 {
-                screen.bytes[start + first + 2] = 0x80 & patternEven
-            }
-        }
-    }
-}
-
-/// What a routine drew on a page as the bits it wrote (the robots,
-/// `RobotDrawing`): each byte it wrote to, the bits it set or cleared there
-/// and their values.  On a page of its own it is drawn over what is there,
-/// as on the Apple.
-nonisolated struct LayerBytes: Equatable {
-    /// Each byte: its index in a `HiresScreen` (line × 40 + column) << 16,
-    /// the bits written << 8, the byte.
-    let bytes: [UInt32]
-    /// The lines (top line first) it wrote on.
+/// A page's layer 4 (`PageLayers.nativePage`): the native page as a
+/// screen, and the lines with anything on them.
+nonisolated struct NativePage: Equatable {
+    let screen: HiresScreen
     let lines: Range<Int>
-
-    /// The bits `mask` has set in a page's 8K (as in memory), with their
-    /// values in `page` (its 8K); nil: none.
-    init?(mask: [UInt8], page: ArraySlice<UInt8>) {
-        var bytes: [UInt32] = [], top = HiresScreen.height, bottom = 0
-        for (offset, bits) in mask.enumerated() where bits != 0 {
-            let index = LayerBytes.screenIndex[offset]
-            guard index >= 0 else { continue }
-            let line = index / HiresScreen.bytesPerLine
-            top = min(top, line)
-            bottom = max(bottom, line + 1)
-            bytes.append(UInt32(index) << 16 | UInt32(bits) << 8 | UInt32(page[page.startIndex + offset]))
-        }
-        guard !bytes.isEmpty else { return nil }
-        self.bytes = bytes
-        lines = top ..< bottom
-    }
-
-    /// Draws it on `screen`: its bits in place of those there.
-    func draw(on screen: inout HiresScreen) {
-        for b in bytes {
-            let index = Int(b >> 16), bits = UInt8(truncatingIfNeeded: b >> 8), value = UInt8(truncatingIfNeeded: b)
-            screen.bytes[index] = screen.bytes[index] & ~bits | value & bits
-        }
-    }
-
-    /// For each offset in a page's 8K, its index in a `HiresScreen`; -1:
-    /// none (the bytes between the lines).
-    private static let screenIndex: [Int] = {
-        var index = [Int](repeating: -1, count: PageLayers.pageSize)
-        for (line, offset) in HiresScreen.lineOffset.enumerated() {
-            for column in 0 ..< HiresScreen.bytesPerLine { index[offset + column] = line * HiresScreen.bytesPerLine + column }
-        }
-        return index
-    }()
 }
 
 /// A page as the canvas shows it: as the game drew it (layer 1, `page`), its
-/// shadow (layer 2) and the native layer over it (`items`).  Without layers
-/// the shadow is the page.
+/// shadow (layer 2), the natives' texts (layer 3) and their page (layer 4).
+/// Without layers the shadow is the page.
 nonisolated struct PageFrame {
     let page, shadow: HiresScreen
-    let items: [LayerItem]
+    let texts: [DrawnText]
+    let natives: NativePage?
 
-    init(page: HiresScreen, shadow: HiresScreen? = nil, items: [LayerItem] = []) {
+    init(page: HiresScreen, shadow: HiresScreen? = nil, texts: [DrawnText] = [], natives: NativePage? = nil) {
         self.page = page
         self.shadow = shadow ?? page
-        self.items = items
+        self.texts = texts
+        self.natives = natives
     }
+
+    /// The natives drew on it.
+    var hasNatives: Bool { !texts.isEmpty || natives != nil }
 }

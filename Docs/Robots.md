@@ -124,13 +124,13 @@ When the current room is robot *i*'s interior:
 
 All draw on the page the line tables point to ($9839 low bytes, ($16) high
 bytes, set by FLIP_PAGE) and none clips at the right edge of a line. The
-native versions (`EngineGraphics.swift`) leave every one of these temporaries
+native versions (`RobotDrawing+Graphics.swift`) leave every one of these temporaries
 too, and the robot code keeps the 6502's carry where it reaches memory
 (`ADC` pairs without `CLC`, the `ROL` in $D6AB).
 
 ## Verification
 
-> **Branch `layers` (2026‑11‑23):** the native robot drawing and `native_check` are removed; the robots are drawn by the original code.
+> **Branch `layers` (2026‑11‑23/24):** the robots are drawn by the original code; the port (`RobotDrawing`) is back as a traced native that draws them on the native page (Frontends.md), checked by `Data/robot_check.sh`. `native_check` is removed; what follows describes it as main has it.
 
 `Data/native_check.sh` (see Data/README.md) compares the native routines with
 the original code:

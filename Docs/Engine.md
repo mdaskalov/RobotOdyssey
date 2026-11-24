@@ -556,15 +556,23 @@ there is no ROM behind its vector.
   (Symbols.md).
 
 So level and room code always runs as the original code, and engine
-routines become Swift one at a time. Ported so far (methods of `Engine`):
+routines become Swift one at a time.
 
-| Routines | File | Worlds |
-|---|---|---|
-| DRAW_ROBOTS $D2BC, DRAW_ROBOT_INTERIOR $D72B (kit/lab $D2AB/$D674), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX (Robots.md) | `RobotDrawing`, `EngineGraphics` | all |
-| READ_INPUT $A90C, DETECT_JOYSTICK $AC24 (registers exact) | `PlayerInput` | all |
-| MOVE_OBJECT $9DB3, MOVE_OBJECT_XY $9DB9, SET_OBJECT_ROOM $9E07, ROOM_WALLS_POINTER $9D56, WALL_AT $B40B, STOP_AT_WALLS $AD40, KEEP_ON_SCREEN $A934, LIMIT_MOVE $ACF8 (registers exact) | `ObjectMotion` | all |
-| PLAYER_WALK_SPRITE $DFA3 (v1.0 $DFA4), GRAB_BUTTON $BEBC, KEEP_MOVE $FE18 | `PlayerInput` | levels |
-| PLAY_SOUNDS $9F3C with PLAY_TONE $9EBB, PLAY_NOISE $9E7A (registers, cycles and clicks exact; Sound.md) | `Speaker` | all |
+> **Branch `layers` (2026‑11‑23/24):** every engine routine runs as the
+> original 6502 code; the natives are Apple2Kit's traced natives
+> (`Native`, `Natives.swift`): where the code reaches the routine, the
+> native draws what it draws on the canvas's layers (`PageLayers`), then
+> the original code runs, memory, registers and cycles the original's. The
+> Swift ports of input, object motion and PLAY_SOUNDS are gone (main has
+> them). The engine's natives:
+
+| Routines | Draws on | File | Worlds |
+|---|---|---|---|
+| DRAW_TEXT $A2EA (not big text), DRAW_BIG_TEXT | layer 3: the texts in the Mac's font | `DrawnText` | all |
+| DRAW_SPRITE $AF1F | layer 4: the native page | `PageLayers.drawSprite` | all |
+| DRAW_ROBOTS $D2BC, DRAW_ROBOT_INTERIOR $D72B (kit/lab $D2AB/$D674), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX (Robots.md) | layer 4, on the native RAM | `RobotDrawing`, `RobotDrawing+Graphics` | all |
+
+The paragraphs below describe the natives as main has them.
 
 A native routine takes no CPU cycles unless it reports them
 (`Engine.elapsed`, added to the CPU's when it returns). PLAY_SOUNDS does, to

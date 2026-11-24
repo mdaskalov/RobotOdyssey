@@ -130,8 +130,8 @@ nonisolated final class Machine {
 
     /// Installs `natives` (the world's `CodeCheck` chose them) as traced
     /// natives that ignore graphics (Apple2Kit's `addNative`): each, by its
-    /// name, puts what its routine draws on the native layer of the page
-    /// the engine draws on, while the layers are kept; and observers of the
+    /// name, draws what its routine draws on the layers of the page the
+    /// engine draws on (`Native.draw`), while the layers are kept; and observers of the
     /// sounds the game plays (`takeSounds`).  Returns them with their entry
     /// points.
     @discardableResult
@@ -139,9 +139,8 @@ nonisolated final class Machine {
         guard variant != nil else { return [] }
         for native in natives {
             installed.append(apple.addNative(at: native.entry, name: native.name, flags: .ignoresGraphics) { apple in
-                guard let m = apple.host as? Machine, let layers = m.layers, let item = native.item(apple.cpu) else { return nil }
-                let page = m.drawnPage
-                return { _, _ in layers.add(item, page: page) }
+                guard let m = apple.host as? Machine, let layers = m.layers, native.draw(apple.cpu, layers, m.drawnPage) else { return nil }
+                return Machine.drawn
             })
         }
         // A sound: its kind by its generator (PLAY_SOUNDS has rotated the
@@ -157,6 +156,9 @@ nonisolated final class Machine {
         }
         return natives.map { ($0, $0.entry) }
     }
+
+    /// A native's end: it drew where it started (`Native.draw`).
+    private static let drawn: (Apple2Machine, NativeCall) -> Void = { _, _ in }
 
     /// Takes the natives out, for the engine of another world, in `variant`
     /// (`install` puts in those its code check allows).
@@ -209,7 +211,7 @@ nonisolated final class Machine {
 
     private func frame(page p: Int, screen: HiresScreen) -> PageFrame {
         guard let layers else { return PageFrame(page: screen) }
-        return PageFrame(page: screen, shadow: apple.shadowScreen(page2: p == 1), items: layers.items[p])
+        return PageFrame(page: screen, shadow: apple.shadowScreen(page2: p == 1), texts: layers.texts[p], natives: layers.nativePage(p))
     }
 
     /// Keeps the canvas's layers of the pages while the loader runs (`keep`;
@@ -411,6 +413,27 @@ nonisolated final class GameScreen {
     func render(room: Int) throws -> (screen: HiresScreen, machine: Machine) {
         let machine = started.copy()
         return (try phase.draw(room: room, on: machine), machine)
+    }
+
+    /// The engine's room routines, in the draw phase's order: tiles, texts, objects.
+    private static let roomRoutines: [UInt16] = [\GameSymbols.drawRoomTiles, \.drawRoomTexts, \.drawRoomObjects]
+        .map { UInt16(GameSymbols.address($0)) }
+
+    /// Room `room` as the engine's room routines alone draw it
+    /// (DRAW_ROOM_TILES, DRAW_ROOM_TEXTS, DRAW_ROOM_OBJECTS), as 6502 code on
+    /// the world as its start-up code leaves it (which sets DRAW_VECTOR, the
+    /// tiles' routine): no world code, no robots or wires.  For the rooms
+    /// the draw phase doesn't draw: code rooms (their wall bytes, code, as
+    /// tiles) and rooms where it fails.
+    func drawRoomOnly(room: Int) throws -> HiresScreen {
+        let machine = started.copy()
+        let cpu = machine.apple.cpu
+        cpu.mem[\.currentRoom] = UInt8(room)
+        for routine in GameScreen.roomRoutines {
+            cpu.sp = 0xF0
+            _ = try cpu.call(routine, maxSteps: 1_000_000)
+        }
+        return machine.drawnScreen()
     }
 
     /// The main loop, ready to run its first tick, drawing `room`; with a

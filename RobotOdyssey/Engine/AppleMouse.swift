@@ -42,9 +42,6 @@ enum AppleMouse {
 }
 
 nonisolated extension Machine {
-    /// The card is in.
-    var mousePlugged: Bool { beforeMouse != nil }
-
     /// Puts the card in (if it isn't) and tells the game, as DETECT_JOYSTICK
     /// does at start-up when it finds one (the joystick comes first there):
     /// INPUT_DEVICE 2, SLOT_POINTER at the card's ROM, and the game's own

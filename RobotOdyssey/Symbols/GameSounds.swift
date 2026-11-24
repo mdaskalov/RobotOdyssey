@@ -4,9 +4,9 @@ import Foundation
 /// or noise given by its length, sweep and pitch (Docs/Sound.md).  The worlds
 /// queue them by number from their sound tables (WORLD_SOUND), a few from
 /// their own code with a computed pitch: such a sound has a pitch for each
-/// value.  What the speaker plays is not taken from here: the native
-/// PLAY_SOUNDS reports every click, as the original makes them
-/// (`SpeakerRenderer`).  The map names what was played.
+/// value.  What the speaker plays is not taken from here: PLAY_SOUNDS runs
+/// as the 6502 code and the speaker takes its clicks, to the cycle
+/// (`SpeakerRenderer`, `SpeakerStream`).  The map names what was played.
 nonisolated struct Sound {
     /// The queue's flags, bits 7 and 6.
     enum Kind: UInt8 {

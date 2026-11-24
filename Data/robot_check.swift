@@ -7,7 +7,7 @@
 // grabbers, battery, switch, the animation counters, the random generator,
 // the page drawn on).  Memory must end up the same, byte for byte (the stack
 // page aside: the call's own), and every bit the code changed on the page
-// must be one the port notes as written (`LayerBytes`).
+// must be one the port notes as written (`RobotDrawing.run`).
 //
 // Build and run with robot_check.sh (compiles this file together with the
 // app's sources).  Usage: robot_check.sh SIDE_A.dsk SIDE_B.dsk [TRIALS]

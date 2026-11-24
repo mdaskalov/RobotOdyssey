@@ -3,29 +3,31 @@ import Foundation
 import MOS6502
 
 /// A native routine: an engine routine whose drawing the Mac draws on the
-/// native layer (`PageLayers`), at its resolution over the shadow of the
-/// pages, each with a switch (`Apple2Machine.switchedOff`, by `name`).  It
-/// is an Apple2Kit traced native (`Apple2Machine.addNative`,
-/// `NativeFlags.ignoresGraphics`): where the 6502 code reaches its entry,
-/// `item` reads what it draws from its parameters, then its original code
+/// canvas's layers (`PageLayers`), each with a switch
+/// (`Apple2Machine.switchedOff`, by `name`).  It is an Apple2Kit traced
+/// native (`Apple2Machine.addNative`, `NativeFlags.ignoresGraphics`): where
+/// the 6502 code reaches its entry, `draw` draws what it draws from its
+/// parameters (a text on layer 3; a sprite or the robots on the native
+/// page, layer 4, as the code draws on the page), then its original code
 /// runs, memory, registers and cycles all the original's, its writes to the
-/// pages kept out of the shadow, and the item goes on the native layer.
-/// Switched off, the code runs as ever and draws on the shadow: the Apple's
-/// pixels.  The natives the code of one calls (DRAW_BIG_TEXT's letters are
-/// DRAW_SPRITE's, the robots' sprites) run as its code.
+/// pages kept out of the shadow.  Switched off, the code runs as ever and
+/// draws on the shadow: the Apple's pixels.  The natives the code of one
+/// calls (DRAW_BIG_TEXT's letters are DRAW_SPRITE's, the robots' sprites)
+/// run as its code.
 nonisolated struct Native {
     /// The routine's .sym name: the native's, and its switch's.
     let name: String
     /// The routine in the engine's map: where it starts, and its code.
     let routine: Routine
-    /// The routines whose code its `item` reproduces besides its own (the
+    /// The routines whose code its `draw` reproduces besides its own (the
     /// robots': the drawing routines they call): it is left out where one
     /// differs.
     var uses: [Routine] = []
-    /// What it draws, from the machine at its entry; nil: nothing there
+    /// Draws what it draws, from the machine at its entry, on the layers of
+    /// `page` (0 or 1, the page the engine draws on); false: nothing drawn
     /// (off the screen; DRAW_TEXT's big text, which DRAW_BIG_TEXT draws):
     /// the code runs as ever.
-    let item: (CPU6502) -> LayerItem?
+    let draw: (_ cpu: CPU6502, _ layers: PageLayers, _ page: Int) -> Bool
 
     /// Where the routine starts.
     var entry: UInt16 { UInt16(routine.address) }
@@ -37,13 +39,17 @@ nonisolated struct Native {
 
     /// Engine main's natives: the same in every world and version.
     private static let main: [Native] = {
-        func native(_ routine: RoutineSymbol, _ item: @escaping (CPU6502) -> LayerItem?) -> Native {
-            Native(name: GameSymbols.name(of: routine), routine: GameSymbols.common[keyPath: routine], item: item)
+        func native(_ routine: RoutineSymbol, _ draw: @escaping (CPU6502, PageLayers, Int) -> Bool) -> Native {
+            Native(name: GameSymbols.name(of: routine), routine: GameSymbols.common[keyPath: routine], draw: draw)
+        }
+        func text(_ cpu: CPU6502, _ layers: PageLayers, _ page: Int) -> Bool {
+            layers.add(DrawnText(cpu.mem), page: page)
+            return true
         }
         return [
-            native(\.drawText) { cpu in cpu.mem[\.currentTextStyle] == 2 ? nil : .text(DrawnText(cpu.mem)) },
-            native(\.drawBigText) { cpu in .text(DrawnText(cpu.mem)) },
-            native(\.drawSprite) { cpu in LayerSprite(cpu.mem).map(LayerItem.sprite) },
+            native(\.drawText) { cpu, layers, page in cpu.mem[\.currentTextStyle] != 2 && text(cpu, layers, page) },
+            native(\.drawBigText, text),
+            native(\.drawSprite) { cpu, layers, page in layers.drawSprite(cpu.mem, page: page) },
         ]
     }()
 
@@ -57,14 +63,15 @@ nonisolated struct Native {
         }
     })
 
-    /// DRAW_ROBOTS and DRAW_ROBOT_INTERIOR by `map`: what the port draws.
+    /// DRAW_ROBOTS and DRAW_ROBOT_INTERIOR by `map`: the port draws on the native RAM.
     private static func robotNatives<Map: EngineSymbols>(_ map: Map) -> [Native] {
         let graphics: [KeyPath<GameSymbols, Routine>] = [\.drawSpriteColour, \.drawSprite, \.plot, \.horizontalLine,
                                                          \.verticalLine, \.clampX, \.clampY, \.drawBox]
         let uses = graphics.map { GameSymbols.common[keyPath: $0] }
         func native(_ routine: KeyPath<Map, Routine>, _ draw: @escaping (RobotDrawing<Map>) -> Void) -> Native {
-            Native(name: map.name(of: routine), routine: map[keyPath: routine], uses: uses) { cpu in
-                RobotDrawing.item(cpu.mem, map, draw)
+            Native(name: map.name(of: routine), routine: map[keyPath: routine], uses: uses) { cpu, layers, _ in
+                RobotDrawing.draw(cpu.mem, on: layers, map, draw)
+                return true
             }
         }
         return [

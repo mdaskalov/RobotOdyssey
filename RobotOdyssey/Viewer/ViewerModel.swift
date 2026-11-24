@@ -216,7 +216,7 @@ final class ViewerModel {
     /// The loader's screen while it runs (menu, saving...), in place of the
     /// room: the image (layer 2, the shadow of the page) and layer 3 over it
     /// (its texts, CHAR_OUT's letters), as `liveFrame`.
-    private(set) var loaderFrame: (image: CGImage, items: [LayerItem])?
+    private(set) var loaderFrame: (image: CGImage, natives: NativeDrawing)?
     var loaderImage: CGImage? { loaderFrame?.image }
     /// The disk in the drive (`DiskDrive`).
     private(set) var driveDisk: DiskDrive.Disk?
@@ -224,10 +224,10 @@ final class ViewerModel {
     /// The canvas shows the loader's screen.
     var inLoader: Bool { loaderImage != nil }
     /// What the running loop shows of the selected room: the canvas's image
-    /// (layer 2, the shadow of the page), layer 3 drawn over it (the
-    /// natives' texts and sprites), and with that the page as the game drew
-    /// it for the thumbnail.
-    private(set) var liveFrame: (world: World.ID, room: Int, image: CGImage, items: [LayerItem],
+    /// (layer 2, the shadow of the page), layers 3 and 4 drawn over it (the
+    /// natives' texts, their sprites and robots), and with that the page as
+    /// the game drew it for the thumbnail.
+    private(set) var liveFrame: (world: World.ID, room: Int, image: CGImage, natives: NativeDrawing,
                                  thumbnail: CGImage?)? {
         didSet {
             // A room keeps its last live frame as its thumbnail: the room as last seen.
@@ -272,8 +272,8 @@ final class ViewerModel {
     /// again every tick, those they leave once more (`redrawCarriedRooms`).
     @ObservationIgnored private var carried: (world: World.ID, tick: Int, objects: [GameObject])?
     /// Source of `liveFrame`: room, display mode, on screen or preview, the
-    /// native layer; and the page and layer 3 shown.
-    @ObservationIgnored private var liveSource: (key: String, bytes: [UInt8], items: [LayerItem])?
+    /// native layers; and the page and layers 3 and 4 shown.
+    @ObservationIgnored private var liveSource: (key: String, bytes: [UInt8], texts: [DrawnText], natives: NativePage?)?
     /// The live frame's thumbnail, the page as the game drew it: of which page, in which mode.
     @ObservationIgnored private var pageThumbnail: (mode: Screen.Style, bytes: [UInt8], image: CGImage?)?
     /// Source of `liveContents`: room and the draw on screen, or the preview.
@@ -474,11 +474,11 @@ final class ViewerModel {
         return live.image
     }
 
-    /// Layer 3, what the canvas draws over `liveImage` (`NativeLayer`).
-    func liveItems(world: World, room: Int) -> [LayerItem] {
-        if let loader = loaderFrame { return loader.items }
-        guard let live = liveFrame, live.world == world.id, live.room == room else { return [] }
-        return live.items
+    /// Layers 3 and 4, what the canvas draws over `liveImage` (`NativeLayer`).
+    func liveNatives(world: World, room: Int) -> NativeDrawing {
+        if let loader = loaderFrame { return loader.natives }
+        guard let live = liveFrame, live.world == world.id, live.room == room else { return .empty }
+        return live.natives
     }
 
     /// The room's thumbnail as the running loop shows it: as the game drew it.
@@ -498,24 +498,32 @@ final class ViewerModel {
         return RoomContents(world: world, room: selectedRoom)
     }
 
-    /// The room as the game draws it, else the static renderer (`Self.screen`).
+    /// The room as the game draws it, else by the engine's room routines (`Self.screen`).
     private func screen(world: World, room: Int) -> HiresScreen {
         let (screen, error) = Self.screen(world: world, room: room, game: gameScreen(world))
         if let error { renderErrors["\(world.id)#\(room)"] = error }
         return screen
     }
 
-    /// The room as `game` draws it, else (code rooms, no main loop), or if
-    /// its code fails (the error), as the static renderer does.
+    /// The room as `game` draws it, else (code rooms), or if its code fails
+    /// (the error), as the engine's room routines alone draw it
+    /// (`GameScreen.drawRoomOnly`); blank if they fail too, or without
+    /// `game` (no main loop found: its error is the world's).
     private nonisolated static func screen(world: World, room: Int, game: GameScreen?) -> (HiresScreen, error: String?) {
-        if world.codeRooms[room] == nil, let game {
+        guard let game else { return (HiresScreen(), nil) }
+        var failure: String?
+        if world.codeRooms[room] == nil {
             do {
                 return (try game.render(room: room).screen, nil)
             } catch {
-                return (RoomRenderer(world: world).render(room: room), error.localizedDescription)
+                failure = error.localizedDescription
             }
         }
-        return (RoomRenderer(world: world).render(room: room), nil)
+        do {
+            return (try game.drawRoomOnly(room: room), failure)
+        } catch {
+            return (HiresScreen(), failure ?? error.localizedDescription)
+        }
     }
 
     private func gameScreen(_ world: World) -> GameScreen? {
@@ -592,11 +600,14 @@ final class ViewerModel {
 
     /// How the room in the canvas was drawn.
     func renderNote(world: World, room: Int) -> String {
-        if world.codeRooms[room] != nil { return "Code room – drawn as walls by the static renderer" }
-        if let e = renderErrors["\(world.id)#\(room)"] ?? renderErrors[world.id] {
-            return "The game's code could not draw this room (\(e)) – static renderer"
+        guard let game = gameScreen(world) else {
+            return "The world could not be started (\(renderErrors[world.id] ?? "?")) – not drawn"
         }
-        guard let game = gameScreen(world) else { return "" }
+        let routines = "the engine's room routines (tiles, texts, objects)"
+        if let e = renderErrors["\(world.id)#\(room)"] {
+            return "The game's code could not draw this room (\(e)) – drawn by " + routines
+        }
+        if world.codeRooms[room] != nil { return "Code room – its code drawn as walls by " + routines }
         return String(format: "The world's main loop on the 6502 emulator; its draw phase ($%04X–$%04X) draws this room.",
                       game.phase.start, game.phase.end)
     }
@@ -968,10 +979,10 @@ final class ViewerModel {
             if liveFrame != nil { liveFrame = nil }
             let frame = loop.shownFrame()
             let key = "loader#\(mode.rawValue)"
-            guard liveSource?.key != key || liveSource?.bytes != frame.shadow.bytes || liveSource?.items != frame.items else { return }
-            liveSource = (key, frame.shadow.bytes, frame.items)
+            guard !isLiveSource(key, frame) else { return }
+            liveSource = (key, frame.shadow.bytes, frame.texts, frame.natives)
             if let image = Screen.image(frame.shadow, style: mode) {
-                loaderFrame = (image, frame.items)
+                loaderFrame = (image, NativeDrawing(frame, style: mode))
             }
             return
         }
@@ -993,7 +1004,7 @@ final class ViewerModel {
         let frame: PageFrame
         if shown {
             frame = loop.shownFrame()
-            if liveSource?.key == key, liveSource?.bytes == frame.shadow.bytes, liveSource?.items == frame.items { return }
+            if isLiveSource(key, frame) { return }
         } else {
             if liveSource?.key == key { return }
             do {
@@ -1004,11 +1015,17 @@ final class ViewerModel {
                 return
             }
         }
-        liveSource = (key, frame.shadow.bytes, frame.items)
-        // Layer 2 as the image; with layer 3, the thumbnail is the page as the game drew it.
+        liveSource = (key, frame.shadow.bytes, frame.texts, frame.natives)
+        // Layer 2 as the image; with layers 3 and 4, the thumbnail is the page as the game drew it.
         if let image = Screen.image(frame.shadow, style: mode) {
-            liveFrame = (world.id, room, image, frame.items, frame.items.isEmpty ? nil : thumbnail(frame.page))
+            liveFrame = (world.id, room, image, NativeDrawing(frame, style: mode), frame.hasNatives ? thumbnail(frame.page) : nil)
         }
+    }
+
+    /// `frame` under `key` is what `liveSource` says is shown.
+    private func isLiveSource(_ key: String, _ frame: PageFrame) -> Bool {
+        guard let source = liveSource else { return false }
+        return source.key == key && source.bytes == frame.shadow.bytes && source.texts == frame.texts && source.natives == frame.natives
     }
 
     /// The thumbnail of `screen`, made again only when it changed.
