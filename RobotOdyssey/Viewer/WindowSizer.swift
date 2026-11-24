@@ -45,8 +45,14 @@ final class WindowSizer {
     /// The window sized for the zoom, and again once laid out (a panel
     /// shown or hidden takes its place); then, if the room still has no
     /// room for it, the zoom becomes Fit.
-    func choose(_ model: ViewerModel) {
+    /// At launch the window or the view may not be there yet: tried again
+    /// on the next turns (`tries`) until they are.
+    func choose(_ model: ViewerModel, tries: Int = 20) {
         model.sizingWindow = true
+        guard (window != nil && model.viewSpace.width > 0 && model.viewSpace.height > 0) || tries <= 0 else {
+            DispatchQueue.main.async { self.choose(model, tries: tries - 1) }
+            return
+        }
         apply(model)
         DispatchQueue.main.async {
             self.apply(model)

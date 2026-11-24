@@ -110,6 +110,13 @@ final class ViewerModel {
         sizeWindow(growingDetails: false)
     }
 
+    /// At launch, with a zoom kept from before, the window sized for it (the
+    /// game alone): the window as macOS restored it or its default size
+    /// would not be the room's.
+    func sizeWindowAtLaunch() {
+        sizeWindow(growingDetails: false)
+    }
+
     /// With a zoom the window sized for it (the panels shown); the canvas's
     /// sizes until then leave the zoom as it is.
     private func sizeWindow(growingDetails: Bool) {

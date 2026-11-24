@@ -51,11 +51,13 @@ struct ContentView: View {
             let args = ProcessInfo.processInfo.arguments
             if let i = args.firstIndex(of: "-openDisks") {
                 model.openAtLaunch(args[(i + 1)...].prefix { !$0.hasPrefix("-") }.map { URL(fileURLWithPath: $0) })
+                model.sizeWindowAtLaunch()
                 model.playing = true
                 return
             }
             #endif
             model.openAtLaunch()
+            model.sizeWindowAtLaunch()
             model.playing = true
         }
     }

@@ -1,6 +1,15 @@
 {
-  "originHash" : "efe43e751257f26cc5266b19f6149921ec9414f898097a289ebadde73b624d85",
+  "originHash" : "c60ad627a6ab04edce70092a3bda84dcf06fc97dbf720b1d58486ee2833525b5",
   "pins" : [
+    {
+      "identity" : "apple2kit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mdaskalov/Apple2Kit.git",
+      "state" : {
+        "revision" : "393aba239966beb6ac381f1e2a112e5288e4119f",
+        "version" : "1.10.0"
+      }
+    },
     {
       "identity" : "mos6502",
       "kind" : "remoteSourceControl",
