@@ -289,7 +289,7 @@ private struct PointerReadout: View {
         }
         guard let p = model.pointer, (0 ..< 140).contains(p.x), (0 ..< 192).contains(p.y) else {
             if model.playing {
-                return "Playing: I J K M or arrow keys move, Ctrl or Shift slowly\n⌘ mouse on/off · space picks up, drops · ? hints · Esc quits"
+                return "Playing: I J K M move (↑ ↓ too), Ctrl or Shift slowly\n⌘ mouse on/off · space picks up, drops · ? hints · Esc quits"
             }
             return "Hover for coordinates · Option-click selects a sprite or wire\narrow keys follow exits · space pauses"
         }

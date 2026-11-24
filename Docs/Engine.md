@@ -467,7 +467,7 @@ ticks' pace but shows them earlier and in between (`GameLoop`):
   sound's cycles at once: otherwise only the sound's first clicks came with
   the page and the rest once the clock had caught up, about 150 ms later
   (Sound.md, *The stream*).
-* **In‑between frames** (*Smooth*; removed on branch `layers`, 2026‑11‑23). Each flip keeps the machine where its
+* **In‑between frames** (Game ▸ Smooth Movement, kept, on by default; removed on branch `layers` 2026‑11‑23, back 2026‑11‑24 with the layers: the draw phase on the copy draws its natives on the copy's layers). Each flip keeps the machine where its
   draw phase started. Between two pages of the same room, `inBetween(at:)`
   takes the newer one's draw start, sets what moved since the page before
   part of the way back – object x/y of the objects in the room, the wires'

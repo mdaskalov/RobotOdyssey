@@ -59,9 +59,7 @@ struct RoomCanvas: View {
                 // The room's layers 3 and 4, or the loader's (its texts).
                 let natives = model.liveNatives(world: world, room: model.selectedRoom)
                 if !natives.isEmpty {
-                    NativeLayer(natives: natives, style: model.mode)
-                        .equatable()
-                        .frame(width: geo.size.width, height: geo.size.height)
+                    NativeLayer(natives: natives, style: model.mode, size: geo.size)
                 }
                 if model.showGrid && !model.inLoader { TileGrid(k: k) }
                 if !model.inLoader, let s = model.selection.flatMap(contents.sprite) {
@@ -130,29 +128,20 @@ private struct TileGrid: View {
 
 /// The Apple IIe key code (bit 7 set) for a key typed on the Mac: characters
 /// as ASCII, Ctrl + letter as its control code, Return, Esc, Tab; Delete
-/// as ← ($88).  In the worlds the arrow keys move like I J K M, with Shift
-/// slowly like Ctrl-I J K M, as the arrow keys of the PC version do (the
-/// Apple's own arrow keys send ^H ^U ^K ^J, which the worlds read as other
-/// keys); with `appleArrows` (the loader: the menu's cursor, names) they are
-/// the Apple's.
+/// as ← ($88).  ← and → are always the Apple's (^H, ^U), so the chips'
+/// text can be edited with them.  In the worlds ↑ and ↓ move like I and M,
+/// with Shift or Ctrl slowly like Ctrl-I and Ctrl-M (the Apple's ↑ ↓ send
+/// ^K ^J, which the worlds read as slow K and J); with `appleArrows` (the
+/// loader: the menu's cursor, names) they are the Apple's.
 enum AppleKeyboard {
     static func code(for press: KeyPress, appleArrows: Bool = false) -> UInt8? {
         guard !press.modifiers.contains(.command) else { return nil }
-        if appleArrows {
-            switch press.key {
-            case .leftArrow: return 0x88
-            case .rightArrow: return 0x95
-            case .upArrow: return 0x8B
-            case .downArrow: return 0x8A
-            default: break
-            }
-        }
         let slowly = press.modifiers.contains(.shift) || press.modifiers.contains(.control)
         switch press.key {
-        case .upArrow: return slowly ? 0x89 : 0xC9
-        case .downArrow: return slowly ? 0x8D : 0xCD
-        case .leftArrow: return slowly ? 0x8A : 0xCA
-        case .rightArrow: return slowly ? 0x8B : 0xCB
+        case .leftArrow: return 0x88
+        case .rightArrow: return 0x95
+        case .upArrow: return appleArrows ? 0x8B : slowly ? 0x89 : 0xC9
+        case .downArrow: return appleArrows ? 0x8A : slowly ? 0x8D : 0xCD
         case .return: return 0x8D
         case .escape: return 0x9B
         case .tab: return 0x89

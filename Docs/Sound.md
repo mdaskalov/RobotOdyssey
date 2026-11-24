@@ -147,12 +147,28 @@ the same times.
 Nor may a stretch wait for the clock while the cone still moves: after a
 tick finished ahead of the clock its samples ran out a few ms after the
 sound's last click, and the player cut the cone off at its swing (0.8 – a
-click at the end of every sound, also the native's). Where the loop stops
-with nothing to click for a while – at a tick's start, or past its flip and
-out of the sound player (`GameLoop.speakerQuiet`) – the stream ends the
-stretch with the cone settled, 50 ms after the last click
-(`SpeakerRenderer.settle`, down to 1/50,000 of a click's swing; 20 ms left
-1/80), even past where the machine is. The next sound starts a new stretch.
+click at the end of every sound). Until 2026‑11‑23 the stream therefore
+ended the stretch after every tick, the cone settled, and the next tick's
+sound started a new one – at whatever moment the viewer's frame ran that
+tick. A short sound in every tick (the guard in Robot Anatomy's room $06)
+was heard unevenly, the more so when the Mac's frames came late (with
+DRAW_TEXT's layer).
+
+Now the game's sound is one stretch through the ticks, rendered every
+frame up to a little behind the clock (`GameLoop.speakerTime`: 1/30 s
+before it), so it never runs dry while the game runs and ends only after
+`hold` of silence, the cone long settled. A tick finished ahead of the
+clock has its page on screen from the tick's start, so `takeSpeaker` moves
+its sounds (after the flip) back with it: to the tick's start plus where in
+the sound, at most the lag behind the clock, so no click comes before what
+is rendered. Each tick's sound comes with its page, and the sounds of tick
+after tick are as far apart as the ticks start, to the cycle; within a
+sound the clicks keep their cycles. A stretch starts at the clock if its
+first click is still to come (`SpeakerStream`), so the silence before it
+keeps its length too. A tick stepped while paused plays its sound to the
+end, the cone settled. `loader_check`'s *tick sounds* checks it: a short
+sound in each of 30 ticks, the frames late now and then, heard as far apart
+as the ticks start to the sample.
 
 The intro's pauses while a picture is drawn are the original's: its
 bytecode draws between the tunes (from 17.1 s on a 44 ms pause every

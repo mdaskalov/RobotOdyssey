@@ -4,7 +4,8 @@ import SwiftUI
 /// The window: the sidebar on the left (the current room, the game, the
 /// disks' worlds and the world, the native routines), the game with the
 /// details chosen in the sidebar below it (`WorldView`); each panel shown or
-/// hidden from the View menu or the toolbar.  The display and the game view
+/// hidden from the View menu (the sidebar also from the toolbar, the details
+/// from a line in the sidebar).  The display and the game view
 /// are in the View menu (`GameCommands`).  It starts playing.
 struct ContentView: View {
     @Bindable var model: ViewerModel
@@ -59,9 +60,15 @@ struct ContentView: View {
         }
     }
 
-    /// From left to right: the disks, the game, the panels (the sound: Machine ▸ Sound).
+    /// From left to right: the sidebar, the disks, the game (the details:
+    /// View ▸ Details or a line in the sidebar; the sound: Machine ▸ Sound).
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        // Where a sidebar's button goes: at the left, by the window's buttons.
+        ToolbarItem(placement: .navigation) {
+            Toggle("Sidebar", systemImage: "sidebar.leading", isOn: $model.showSidebar)
+                .help("Show or hide the sidebar: the current room, the game, the disks and the world, the native routines")
+        }
         ToolbarItem {
             Button("Open Disk Images…", systemImage: "opticaldiscdrive") { model.choosingDisks = true }
         }
@@ -69,7 +76,7 @@ struct ContentView: View {
         ToolbarItemGroup {
             Group {
                 Toggle("Play", systemImage: "gamecontroller", isOn: $model.playing)
-                    .help("Play: the keyboard goes to the game (I J K M or the arrow keys, space, ?, Esc…) and the loader, "
+                    .help("Play: the keyboard goes to the game (I J K M, ↑ ↓ for I M, space, ?, Esc…) and the loader, "
                           + "and the view follows the player into the next level or the world chosen in the menu")
                 Button(model.paused ? "Run" : "Pause", systemImage: model.paused ? "play.fill" : "pause.fill") {
                     model.paused.toggle()
@@ -82,13 +89,6 @@ struct ContentView: View {
                     .help("Start the selected world again from its start-up state")
             }
             .disabled(model.selectedWorld == nil)
-        }
-        ToolbarSpacer(.fixed)
-        ToolbarItemGroup {
-            Toggle("Sidebar", systemImage: "sidebar.leading", isOn: $model.showSidebar)
-                .help("Show or hide the sidebar: the current room, the game, the disks and the world, the native routines")
-            Toggle("Details", systemImage: "rectangle.bottomthird.inset.filled", isOn: $model.showDetails)
-                .help("Show or hide the details below the game: the list chosen in the sidebar")
         }
     }
 

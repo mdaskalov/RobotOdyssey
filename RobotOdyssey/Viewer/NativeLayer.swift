@@ -110,11 +110,45 @@ struct NativeDrawing: Equatable {
 /// * Over them the **native page**: the sprites (DRAW_SPRITE) and the
 ///   robots (DRAW_ROBOTS, DRAW_ROBOT_INTERIOR) as the natives drew them on
 ///   the native RAM, black transparent.
-struct NativeLayer: View, Equatable {
+///
+/// The texts are a view of their own (`TextLayer`), redrawn only when they
+/// change; the native page, which changes tick by tick, is an image the
+/// GPU scales, as layer 2's: not drawn into a Canvas the size of the window
+/// (a CPU bitmap, all of it drawn again with every new page).
+struct NativeLayer: View {
     /// The texts' font.
     static let font = TextFont.sfMonoMedium
 
     let natives: NativeDrawing
+    let style: Screen.Style
+    /// The canvas's size.
+    let size: CGSize
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if !natives.texts.isEmpty {
+                TextLayer(texts: natives.texts, style: style)
+                    .equatable()
+                    .frame(width: size.width, height: size.height)
+            }
+            if let page = natives.page {
+                let lineHeight = size.height / CGFloat(HiresScreen.height)
+                Image(decorative: page.image, scale: 1)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: size.width, height: CGFloat(page.lines.count) * lineHeight)
+                    .offset(y: CGFloat(page.lines.lowerBound) * lineHeight)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+}
+
+/// `NativeLayer`'s texts (layer 3), equatable on them and the style: the
+/// Canvas draws again only when they change.
+private struct TextLayer: View, Equatable {
+    let texts: [DrawnText]
     let style: Screen.Style
 
     private var mono: Bool { style == .monochrome }
@@ -122,17 +156,10 @@ struct NativeLayer: View, Equatable {
     var body: some View {
         Canvas { context, size in
             let scale = CGSize(width: size.width / CGFloat(HiresScreen.width), height: size.height / CGFloat(HiresScreen.height))
-            for (text, characters) in zip(natives.texts, DrawnText.characters(natives.texts)) {
+            for (text, characters) in zip(texts, DrawnText.characters(texts)) {
                 draw(text, characters, in: context, scale: scale)
             }
-            if let page = natives.page {
-                let lineHeight = size.height / CGFloat(HiresScreen.height)
-                context.draw(Image(decorative: page.image, scale: 1).interpolation(.none),
-                             in: CGRect(x: 0, y: CGFloat(page.lines.lowerBound) * lineHeight,
-                                        width: size.width, height: CGFloat(page.lines.count) * lineHeight))
-            }
         }
-        .allowsHitTesting(false)
     }
 
     private func colour(_ rgb: Screen.RGB) -> Color {
@@ -157,7 +184,7 @@ struct NativeLayer: View, Equatable {
         for (letter, s) in zip(text.letters, characters) {
             guard let s else { continue }
             let r = resolved[s] ?? {
-                let font = NativeLayer.arrowSigns.contains(s) ? arrowFont : letterFont
+                let font = TextLayer.arrowSigns.contains(s) ? arrowFont : letterFont
                 let t = context.resolve(Text(s).font(font).foregroundStyle(colour))
                 let m = t.measure(in: CGSize(width: 10_000, height: 10_000))
                 return (t, m, t.firstBaseline(in: m))

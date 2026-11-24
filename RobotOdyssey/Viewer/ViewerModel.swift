@@ -33,7 +33,7 @@ final class ViewerModel {
         didSet {
             if oldValue != selectedWorldID {
                 if !followingLoader { session += 1 }
-                thumbnails = [:]
+                thumbnails.removeAll()
                 selection = nil
                 if let w = selectedWorld, !w.isRoomUsed(selectedRoom) {
                     selectedRoom = (0 ..< World.roomCount).first { w.isRoomUsed($0) } ?? 0
@@ -55,7 +55,7 @@ final class ViewerModel {
     var mode = UserDefaults.standard.string(forKey: "displayMode").flatMap(Screen.Style.init(rawValue:)) ?? .color {
         didSet {
             UserDefaults.standard.set(mode.rawValue, forKey: "displayMode")
-            thumbnails = [:]
+            thumbnails.removeAll()
             showLive()
         }
     }
@@ -171,6 +171,14 @@ final class ViewerModel {
             showLive()
         }
     }
+    /// In-between frames: what moves glides from one tick's page to the next
+    /// (`GameLoop.inBetween`); off, the pages alone, as on the Apple.  Kept, on by default.
+    var smooth = UserDefaults.standard.object(forKey: "smooth") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(smooth, forKey: "smooth")
+            showLive()
+        }
+    }
     /// The game's sounds on the Mac's speaker (the game's own Ctrl-S turns them off too).
     var sound = UserDefaults.standard.object(forKey: "sound") as? Bool ?? true {
         didSet {
@@ -247,8 +255,10 @@ final class ViewerModel {
     /// maps: made off the main thread (`prepareRooms`), `roomsKey` says for what.
     private var startThumbnails: (key: String, images: [Int: CGImage])?
     private var maps: [World.ID: WorldMap] = [:]
-    /// The rooms as last seen live, in place of `startThumbnails`.
-    private var thumbnails: [Int: CGImage] = [:]
+    /// The rooms as last seen live, in place of `startThumbnails`: each room
+    /// observed on its own, so a room drawn again tick by tick redraws its
+    /// cells only, not all the map's and the grid's.
+    @ObservationIgnored private let thumbnails = RoomThumbnails()
     /// Render caches; not observed, so filling them while a view draws is fine.
     @ObservationIgnored private var roomImage: (key: String, image: CGImage?)?
     /// Each world after its start-up code ran (nil: it could not run).
@@ -279,6 +289,11 @@ final class ViewerModel {
     /// Source of `liveContents`: room and the draw on screen, or the preview.
     @ObservationIgnored private var contentsSource: String?
     @ObservationIgnored private var renderErrors: [String: String] = [:]
+    /// `contents` of a room as the world starts, the last asked for.
+    @ObservationIgnored private var startContents: RoomContents?
+    /// The pages of the carried rooms' last thumbnails (`redrawCarriedRooms`):
+    /// one is made again only when its page changed.
+    @ObservationIgnored private var carriedPages: [Int: [UInt8]] = [:]
 
     static let diskTypes: [UTType] = [.folder, UTType(filenameExtension: "dsk") ?? .data, .data]
 
@@ -303,6 +318,7 @@ final class ViewerModel {
     func closeAll() {
         disks = []
         groups = []
+        startContents = nil
         messages = []
         ownCopies = []
         selectedWorldID = nil
@@ -417,6 +433,7 @@ final class ViewerModel {
         maps = [:]
         renderErrors = [:]
         groups = newGroups
+        startContents = nil
         messages = notes
         if selectedWorld == nil {
             selectedWorldID = groups.first?.worlds.first?.id
@@ -495,7 +512,11 @@ final class ViewerModel {
     /// The selected room as the loop last drew it, else as the world starts.
     func contents(_ world: World) -> RoomContents {
         if let live = liveContents, live.world.id == world.id, live.room == selectedRoom { return live }
-        return RoomContents(world: world, room: selectedRoom)
+        // As the world starts: made once, not at each of the panels' many calls.
+        if let start = startContents, start.world.id == world.id, start.room == selectedRoom { return start }
+        let start = RoomContents(world: world, room: selectedRoom)
+        startContents = start
+        return start
     }
 
     /// The room as the game draws it, else by the engine's room routines (`Self.screen`).
@@ -624,7 +645,8 @@ final class ViewerModel {
     /// cycles at 1.0205 MHz, plays its sounds and shows the selected room;
     /// with a drive for the loader, which takes the game on to other worlds.
     /// Frame by frame of the display: each tick runs as the clock reaches
-    /// it, its page on screen at once (`GameLoop.run`).  Runs as the
+    /// it, its page on screen at once (`GameLoop.run`), and with `smooth`
+    /// the frames in between show what moves on its way.  Runs as the
     /// canvas's task: ends when `session` changes.
     func runGame() async {
         loop = nil
@@ -639,7 +661,7 @@ final class ViewerModel {
         loopStatus = ""
         lastSound = nil
         soundPlayer.stop()
-        thumbnails = [:]                            // the rooms as the world starts
+        thumbnails.removeAll()                      // the rooms as the world starts
         carried = nil
         guard let world = selectedWorld, let game = gameScreen(world) else { return }
         let drive = groups.first { $0.worlds.contains { $0.id == world.id } }.map {
@@ -672,9 +694,10 @@ final class ViewerModel {
         }
     }
 
-    private func afterRun(_ loop: GameLoop) {
+    /// `stepped`: a tick run while paused (`stepTick`), its sound played to its end.
+    private func afterRun(_ loop: GameLoop, stepped: Bool = false) {
         if loop.inLoader { releaseMouse() }        // the loader's prompts may want the pointer
-        playSounds(loop)
+        playSounds(loop, stepped: stepped)
         followLoader(loop)
         keepStorage(loop.drive)
         showLive()
@@ -717,6 +740,7 @@ final class ViewerModel {
         if group.worlds.contains(where: { $0.id == selectedWorldID }) { startThumbnails = nil }
         if let i = groups.firstIndex(where: { $0.id == group.id }) {
             groups[i] = group
+            startContents = nil
         } else {
             groups.append(group)
         }
@@ -741,10 +765,14 @@ final class ViewerModel {
         driveDisk = drive.inserted
     }
 
-    /// What the speaker played since the last call, up to where the loop is.
-    private func playSounds(_ loop: GameLoop) {
+    /// What the speaker played since the last call, up to a little behind
+    /// the clock (`GameLoop.speakerTime`): one stretch of sound through the
+    /// ticks, each click at its cycle as `GameLoop.takeSpeaker` places it,
+    /// whenever the frames come.  Stepped while paused there is no clock:
+    /// the sound to its end.
+    private func playSounds(_ loop: GameLoop, stepped: Bool = false) {
         let (sounds, clicks) = loop.takeSpeaker()
-        soundPlayer.play(clicks, upTo: loop.cycles, quiet: loop.speakerQuiet, muted: !sound)
+        soundPlayer.play(clicks, upTo: GameLoop.speakerTime(clock: clockCycle ?? loop.cycles), quiet: stepped, muted: !sound)
         if let latest = sounds.last {
             lastSound = (GameSounds.name(for: latest), latest, Int(loop.memory[\.objRoom, 0]))
         }
@@ -763,9 +791,9 @@ final class ViewerModel {
         do {
             // A tick is about 100,000 instructions; one that runs much longer waits for a key.
             try running.loop.runTick(maxSteps: 2_000_000)
-            afterRun(running.loop)
+            afterRun(running.loop, stepped: true)
         } catch CPU6502.CPUError.tooManySteps {
-            afterRun(running.loop)
+            afterRun(running.loop, stepped: true)
             loopStatus = running.loop.inLoader ? "Paused: the loader waits for a key"
                 : "Paused in tick \(running.loop.ticks): the game waits for a key"
         } catch {
@@ -1003,7 +1031,8 @@ final class ViewerModel {
         let key = "\(room)#\(mode.rawValue)#\(shown)"
         let frame: PageFrame
         if shown {
-            frame = loop.shownFrame()
+            let inBetween = smooth ? clockCycle.flatMap { try? loop.inBetween(at: $0) } : nil
+            frame = inBetween ?? loop.shownFrame()
             if isLiveSource(key, frame) { return }
         } else {
             if liveSource?.key == key { return }
@@ -1074,8 +1103,10 @@ final class ViewerModel {
         if last.objects != objects { rooms.formUnion(last.objects.map(\.room)) }
         rooms.subtract([now.object(0).room, selectedRoom])
         for room in rooms where world.codeRooms[room] == nil {
-            guard let screen = try? loop.preview(room: room),
-                  let image = Screen.thumbnail(screen, style: mode) else { continue }
+            guard let screen = try? loop.preview(room: room) else { continue }
+            if thumbnails[room] != nil, carriedPages[room] == screen.bytes { continue }
+            guard let image = Screen.thumbnail(screen, style: mode) else { continue }
+            carriedPages[room] = screen.bytes
             thumbnails[room] = image
         }
     }
@@ -1159,5 +1190,28 @@ enum DetailPane: String, CaseIterable, Identifiable {
         case .robots: "Robots"
         case .sounds: "Sounds"
         }
+    }
+}
+
+/// The rooms' thumbnails as last seen live (`ViewerModel.thumbnail`), one
+/// observed slot a room: setting one invalidates only the views of that room.
+final class RoomThumbnails {
+    @Observable
+    final class Slot {
+        var image: CGImage?
+    }
+
+    private let slots = (0 ..< World.roomCount).map { _ in Slot() }
+
+    subscript(room: Int) -> CGImage? {
+        get { slots.indices.contains(room) ? slots[room].image : nil }
+        set {
+            guard slots.indices.contains(room), slots[room].image !== newValue else { return }
+            slots[room].image = newValue
+        }
+    }
+
+    func removeAll() {
+        for slot in slots where slot.image != nil { slot.image = nil }
     }
 }

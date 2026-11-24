@@ -2,8 +2,8 @@ import Apple2Kit
 import SwiftUI
 
 /// The Mac's menus, as Apple2Emu's: the disks in File; the display, the
-/// game view (View ▸ Game) and the panels in View; the game running in
-/// Machine.
+/// zoom and the panels in View; how the game is shown in Game; the game
+/// running in Machine.
 struct GameCommands: Commands {
     @Bindable var model: ViewerModel
 
@@ -19,10 +19,6 @@ struct GameCommands: Commands {
             Picker("Display", selection: $model.mode) {
                 ForEach(Screen.Style.allCases) { Text($0.rawValue).tag($0) }
             }
-            Menu("Game") {
-                Toggle("Tile Grid", isOn: $model.showGrid)
-                Toggle("Empty Rooms", isOn: $model.showEmptyRooms)
-            }
             // Toggles, not a picker: choosing the zoom shown sizes the window again.
             Menu("Zoom") {
                 ForEach(0 ... 5, id: \.self) { z in
@@ -36,6 +32,12 @@ struct GameCommands: Commands {
             Toggle("Details", isOn: $model.showDetails)
                 .keyboardShortcut("2")
             Divider()
+        }
+        CommandMenu("Game") {
+            Toggle("Smooth Movement", isOn: $model.smooth)
+            Divider()
+            Toggle("Tile Grid", isOn: $model.showGrid)
+            Toggle("Empty Rooms", isOn: $model.showEmptyRooms)
         }
         CommandMenu("Machine") {
             Group {

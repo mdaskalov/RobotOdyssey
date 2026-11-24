@@ -37,8 +37,8 @@ one). Thumbnails
 doesn't show at that size, and separated pixels made small turn into
 stripes.
 
-View ▸ Display on the Mac, next to View ▸ Game's Tile Grid and Empty
-Rooms (the menu over the game on iOS and tvOS;
+View ▸ Display on the Mac, with the Game menu's Smooth Movement, Tile Grid and Empty
+Rooms beside View (the menu over the game on iOS and tvOS;
 `Screen.Style`, kept as `displayMode`), has three colourings: *Color* (above; a gap in a colour – an unlit pixel between
 two lit ones – in a dark shade of it, `gapShade` 0.4: the user, 2026‑11‑05,
 "replacing gaps with color which is not quite black looks better"),

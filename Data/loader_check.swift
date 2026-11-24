@@ -180,6 +180,7 @@ struct LoaderCheck {
         _ = scenario { try checkMenuEscape(world("level1"), set) }
         _ = scenario { try checkIntro(world("level1"), set) }
         _ = scenario { try checkGameSounds(world("level1"), set) }
+        _ = scenario { try checkTickSounds(world("level1"), set) }
         _ = scenario { try checkMenuNatives(world("level1"), set) }
         _ = scenario { try checkWallsKey(world("level1"), set) }
         _ = scenario { try checkTexts(world("level1"), set) }
@@ -541,6 +542,7 @@ struct LoaderCheck {
             var playEnd = 0.0
             var lastSample: Float = 0, cut: Float = 0
             var played: [(cycle: UInt64, time: Double)] = []
+            var waiting: [UInt64] = []
             for frame in 0 ..< 120 * names.count {
                 // Into the queue's last slot as QUEUE_SOUND puts it, at a tick's start: the tick plays it.
                 if queued < names.count, frame >= 120 * queued, Int(mem.apple.cpu.pc) == session.phase.loopStart,
@@ -557,16 +559,19 @@ struct LoaderCheck {
                 try loop.run(until: clock, finishingTick: true)
                 let (soundsPlayed, clicks) = loop.takeSpeaker()
                 noted += soundsPlayed.map { GameSounds.name(for: $0) ?? "?" }
-                let quiet = loop.speakerQuiet
-                let samples = stream.samples(clicks, upTo: loop.cycles, quiet: quiet)
+                let now = GameLoop.speakerTime(clock: clock)
+                waiting += clicks
+                let samples = stream.samples(clicks, upTo: now)
                 guard !samples.isEmpty else { continue }
                 // Ran dry: the player jumped from its last sample to 0 (a new sound's first click is its own).
                 if Double(frame) / 60 > playEnd { cut = max(cut, abs(lastSample)) }
                 lastSample = samples[samples.count - 1]
                 playEnd = max(Double(frame) / 60, playEnd) + Double(samples.count) / Double(SpeakerRenderer.sampleRate)
-                // While it sounds, the stream renders up to the machine's cycle; quiet, until the cone has settled.
-                let end = quiet ? Double(clicks.last ?? 0) + Double(SpeakerRenderer.settle) * SpeakerRenderer.perSample : Double(loop.cycles)
-                played += clicks.map { ($0, playEnd - (end - Double($0)) / Apple2Machine.clock) }
+                // The stream renders up to a little behind the clock (`GameLoop.speakerTime`).
+                let end = Double(now)
+                let rendered = waiting.prefix { Double($0) < end }
+                played += rendered.map { ($0, playEnd - (end - Double($0)) / Apple2Machine.clock) }
+                waiting.removeFirst(rendered.count)
             }
             if noted != names { fail("sounds noted: \(noted), not \(names)") }
             // The sounds: clicks less than 20,000 cycles apart.
@@ -587,6 +592,59 @@ struct LoaderCheck {
             print(String(format: "  the player ran dry with the cone at %.3f at most", cut))
             if cut > 0.001 { fail("the player ran dry while the cone moved: a click") }
         }
+    }
+
+    /// A short sound in every tick, as a guard's steps (Robot Anatomy room
+    /// $06), as the viewer plays them (`checkGameSounds`): heard as far
+    /// apart as their ticks start, to the sample, whenever the 1/60 s frames
+    /// come – one stretch of sound, not one per tick timed by the frames.
+    static func checkTickSounds(_ level1: World, _ set: DiskSet) throws {
+        print("tick sounds: Level 1, a short sound in each of 30 ticks, heard as far apart as the ticks start")
+        let session = try Session(level1, disks: set, storage: nil)
+        let loop = session.loop, mem = session.machine
+        let k = GameSounds.map.kitSound12
+        let sound = Sound.Parameters(kind: k.kind, length: k.length, sweep: k.sweep, pitch: k.pitches[0])
+        var stream = SpeakerStream()
+        var clock = loop.cycles
+        var playEnd = 0.0
+        var waiting: [UInt64] = []
+        var starts: [UInt64] = []                   // the ticks' starts that queued the sound
+        var heard: [Double] = []                    // the time of each sound's first click
+        var lastTick = -1, lastClick: UInt64 = 0
+        for frame in 0 ..< 60 * 8 {
+            if starts.count < 30, loop.ticks != lastTick, Int(mem.apple.cpu.pc) == session.phase.loopStart {
+                lastTick = loop.ticks
+                starts.append(loop.cycles)
+                mem.apple.cpu.mem[\.soundQueue] = 7
+                mem.apple.cpu.mem[GameSymbols.address(\.soundFlags) + 7] = sound.kind.rawValue
+                mem.apple.cpu.mem[GameSymbols.address(\.soundLengths) + 7] = sound.length
+                mem.apple.cpu.mem[GameSymbols.address(\.soundSweeps) + 7] = sound.sweep
+                mem.apple.cpu.mem[GameSymbols.address(\.soundPitches) + 7] = sound.pitch
+                mem.apple.cpu.mem[GameSymbols.address(\.soundRooms) + 7] = 0xFF
+            }
+            // Frames late now and then, as a busy main thread makes them (at most the lag).
+            clock += UInt64(Apple2Machine.clock / 60 * (frame % 7 == 3 ? 1.9 : frame % 5 == 1 ? 0.4 : 1))
+            try loop.run(until: clock, finishingTick: true)
+            let now = GameLoop.speakerTime(clock: clock)
+            let clicks = loop.takeSpeaker().clicks
+            waiting += clicks
+            let samples = stream.samples(clicks, upTo: now)
+            guard !samples.isEmpty else { continue }
+            playEnd = max(Double(frame) / 60, playEnd) + Double(samples.count) / Double(SpeakerRenderer.sampleRate)
+            let rendered = waiting.prefix { $0 < now }
+            for c in rendered {
+                if c - lastClick > 20_000 || heard.isEmpty { heard.append(playEnd - Double(now - c) / Apple2Machine.clock) }
+                lastClick = c
+            }
+            waiting.removeFirst(rendered.count)
+        }
+        if heard.count != starts.count { fail("\(heard.count) sounds heard, not \(starts.count)") }
+        let error = zip(zip(heard, heard.dropFirst()), zip(starts, starts.dropFirst())).map { h, t in
+            abs((h.1 - h.0) - Double(t.1 - t.0) / Apple2Machine.clock)
+        }.max() ?? 0
+        let ticks = zip(starts, starts.dropFirst()).map { Double($1 - $0) / Apple2Machine.clock * 1000 }
+        print(String(format: "  ticks %.0f-%.0f ms; heard apart as the ticks start to %.3f ms", ticks.min() ?? 0, ticks.max() ?? 0, error * 1000))
+        if error > 0.0001 { fail("the sounds are heard apart other than their ticks") }
     }
 
     /// The menu's natives (`Loader.menuNatives`: DRAW_PICTURE, XOR_BLOCK)
