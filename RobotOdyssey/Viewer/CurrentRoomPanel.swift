@@ -1,70 +1,129 @@
 import Apple2Kit
 import SwiftUI
 
-/// The selected room's properties, the running game (tick, what is
-/// under the pointer or the keys, how the room is drawn, the native
-/// routines), then the room's objects, what the player carries, the other
-/// sprites drawn, wires and texts (folded; select a sprite or wire to
-/// highlight it), as the loop last drew it (`ViewerModel.contents`).
-struct CurrentRoomPanel: View {
-    @Bindable var model: ViewerModel
-    let world: World
-    @AppStorage("showNatives") private var showNatives = false
-    @AppStorage("showObjects") private var showObjects = false
-    @AppStorage("showCarried") private var showCarried = false
-    @AppStorage("showWires") private var showWires = false
-    @AppStorage("showTexts") private var showTexts = false
+/// What can be chosen in the sidebar: a world, or a list the details below
+/// the canvas show.
+enum SidebarItem: Hashable {
+    case world(World.ID)
+    case detail(DetailPane)
+}
 
+/// The sidebar, one list: the selected room's properties with its contents
+/// as lines, the running game (tick, what is under the pointer or the keys,
+/// how the room is drawn), the selected world's contents as lines, the
+/// disks' worlds, and the native routines.  A line (the room's objects,
+/// the world's rooms, sprites…) shows its list below the canvas
+/// (`WorldPanel`), as the loop last drew the room (`ViewerModel.contents`).
+struct Sidebar: View {
+    @Bindable var model: ViewerModel
+  
     var body: some View {
-        let contents = model.contents(world)
-        let live = contents.world
-        let room = live.room(model.selectedRoom)
-        List(selection: $model.selection) {
-            Section(roomTitle(room.id)) {
-                if let code = world.codeRooms[room.id] {
-                    let walls = GameSymbols.address(\.roomWalls) + room.id * 30
-                    row("Walls", String(format: "6502 code $%04X–$%04X", walls, walls + 29))
-                    row("Routine", String(format: "$%04X, called from $%04X", code.entry, code.caller))
-                }
-                colourRow("Floor colour", room.floorColor)
-                colourRow("Wall colour", room.wallColor)
-                row("Exits ↑ ↓ ← →", [room.up, room.down, room.left, room.right]
-                    .map { $0 == room.id ? "–" : hex($0) }.joined(separator: " "))
-                firstObjectRow(live, room.firstObject)
-                if let robot = live.robots.first(where: { Int($0.interiorRoom) == room.id }) {
-                    row("Inside robot", "\(robot) (object \(hex(Int(robot.body))))")
-                }
-                if let sound = model.lastSound {
-                    lastSoundRow(sound, room: room.id)
+        List(selection: selection) {
+            if let world = model.selectedWorld {
+                currentRoom(world)
+                game(world)
+            }
+            if let world = model.selectedWorld {
+                Section("World · " + world.name) {
+                    ForEach(DetailPane.world) { detailLine($0, world) }
                 }
             }
-            Section("Game") {
-                if !model.loopStatus.isEmpty {
-                    Text(model.loopStatus).monospacedDigit()
-                }
-                if let controller = model.controllerName {
-                    LabeledContent("Joystick", value: controller)
-                        .help("The game controller is the Apple's joystick with Play: the left stick or the d-pad, "
-                              + "A or X button 0, B or Y button 1. The further the stick is pushed, the faster the player moves")
-                }
-                if !model.driveChoices.isEmpty {
-                    Picker("Drive", selection: Binding { model.driveDisk } set: { if let d = $0 { model.insert(d) } }) {
-                        ForEach(model.driveChoices, id: \.disk) { Text($0.name).tag(Optional($0.disk)) }
+            ForEach(model.groups) { group in
+                Section(group.title) {
+                    ForEach(group.worlds) { world in
+                        Label(world.name, systemImage: world.kind.systemImage).tag(SidebarItem.world(world.id))
                     }
-                    .help("The disk in the Apple's drive. Where the loader waits for a disk it takes the one asked for; "
-                          + "insert another for a prompt that takes any (chips from a storage disk)")
                 }
-                PointerReadout(model: model, world: world)
-                Text(model.renderNote(world: world, room: room.id))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                natives
             }
-            Section("Contents") {
-                sprites(contents)
-                wires(contents)
-                texts(live, room: room.id)
+            if !model.messages.isEmpty {
+                Section("Notes") {
+                    ForEach(model.messages, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                }
             }
+            if !model.disks.isEmpty {
+                Button("Close All Disks", role: .destructive) { model.closeAll() }
+            }
+            if let world = model.selectedWorld {
+                Section("Native routines") { natives(world) }
+            }
+        }
+    }
+
+    /// The selected world and the details shown are selected; choosing a
+    /// world or a line selects it, leaving the other (the details close with
+    /// their ✕ or View ▸ Details).
+    private var selection: Binding<Set<SidebarItem>> {
+        Binding {
+            var items = Set<SidebarItem>()
+            if let id = model.selectedWorldID { items.insert(.world(id)) }
+            if model.showDetails { items.insert(.detail(model.detail)) }
+            return items
+        } set: { items in
+            for item in items {
+                switch item {
+                case .world(let id): if id != model.selectedWorldID { model.selectedWorldID = id }
+                case .detail(let pane): if !model.showDetails || pane != model.detail { model.showDetail(pane) }
+                }
+            }
+        }
+    }
+
+    /// A list as a line: its name and how many there are; it shows the list below the canvas.
+    private func detailLine(_ pane: DetailPane, _ world: World) -> some View {
+        LabeledContent(pane.title) {
+            Text(WorldPanel.summary(pane, model: model, world: world)).monospacedDigit()
+        }
+        .tag(SidebarItem.detail(pane))
+        .help(WorldPanel.help(pane) ?? "Show the \(pane.title.lowercased()) below the game")
+    }
+
+    /// The selected room's properties, then its contents as lines.
+    private func currentRoom(_ world: World) -> some View {
+        let live = model.contents(world).world
+        let room = live.room(model.selectedRoom)
+        return Section("Current Room · " + roomTitle(room.id)) {
+            if let code = world.codeRooms[room.id] {
+                let walls = GameSymbols.address(\.roomWalls) + room.id * 30
+                row("Walls", String(format: "6502 code $%04X–$%04X", walls, walls + 29))
+                row("Routine", String(format: "$%04X, called from $%04X", code.entry, code.caller))
+            }
+            colourRow(world, "Floor colour", room.floorColor)
+            colourRow(world, "Wall colour", room.wallColor)
+            row("Exits ↑ ↓ ← →", [room.up, room.down, room.left, room.right]
+                .map { $0 == room.id ? "–" : hex($0) }.joined(separator: " "))
+            firstObjectRow(live, room.firstObject)
+            if let robot = live.robots.first(where: { Int($0.interiorRoom) == room.id }) {
+                row("Inside robot", "\(robot) (object \(hex(Int(robot.body))))")
+            }
+            if let sound = model.lastSound {
+                lastSoundRow(world, sound, room: room.id)
+            }
+            ForEach(DetailPane.room) { detailLine($0, world) }
+        }
+    }
+
+    /// The running game: its status, joystick, drive, the pointer and how the room is drawn.
+    private func game(_ world: World) -> some View {
+        Section("Game") {
+            if !model.loopStatus.isEmpty {
+                Text(model.loopStatus).monospacedDigit()
+            }
+            if let controller = model.controllerName {
+                LabeledContent("Joystick", value: controller)
+                    .help("The game controller is the Apple's joystick with Play: the left stick or the d-pad, "
+                          + "A or X button 0, B or Y button 1. The further the stick is pushed, the faster the player moves")
+            }
+            if !model.driveChoices.isEmpty {
+                Picker("Drive", selection: Binding { model.driveDisk } set: { if let d = $0 { model.insert(d) } }) {
+                    ForEach(model.driveChoices, id: \.disk) { Text($0.name).tag(Optional($0.disk)) }
+                }
+                .help("The disk in the Apple's drive. Where the loader waits for a disk it takes the one asked for; "
+                      + "insert another for a prompt that takes any (chips from a storage disk)")
+            }
+            PointerReadout(model: model, world: world)
+            Text(model.renderNote(world: world, room: model.selectedRoom))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -73,7 +132,7 @@ struct CurrentRoomPanel: View {
     }
 
     /// A floor or wall colour with its tiles, as the world panel's wall types show them.
-    private func colourRow(_ label: String, _ colour: Int) -> some View {
+    private func colourRow(_ world: World, _ label: String, _ colour: Int) -> some View {
         let pattern = RoomRenderer(world: world).colour(colour)
         return LabeledContent(label) {
             HStack(spacing: 8) {
@@ -89,7 +148,7 @@ struct CurrentRoomPanel: View {
     /// (none: a pitch the world's code computed), its name in the map (? a
     /// guess), its parameters and the room it was heard in if not this one;
     /// ▶ plays it again, so it can be told and named.
-    private func lastSoundRow(_ sound: (name: String?, parameters: Sound.Parameters?, room: Int), room: Int) -> some View {
+    private func lastSoundRow(_ world: World, _ sound: (name: String?, parameters: Sound.Parameters?, room: Int), room: Int) -> some View {
         let number = sound.parameters.flatMap { world.sounds?.firstIndex(of: $0) }
         let guess = sound.name.map { n in GameSounds.named.first { $0.name == n }?.sound.guess == true } ?? false
         let name = sound.name.map { $0 + (guess ? " ?" : "") } ?? "not in the map"
@@ -135,93 +194,20 @@ struct CurrentRoomPanel: View {
         }
     }
 
-    /// The room's objects, what the player carries (with their room where
-    /// it is another), and the other sprites drawn: recorded only while
-    /// open (`ViewerModel.showSprites`).  All folded by default.
-    @ViewBuilder
-    private func sprites(_ contents: RoomContents) -> some View {
-        DisclosureGroup(isExpanded: $showObjects) {
-            ForEach(contents.objects) { s in
-                SpriteRow(world: contents.world, sprite: s, drawn: contents.recorded).tag(s.id)
-            }
-        } label: {
-            LabeledContent("Objects in the room") {
-                Text("\(contents.objects.count)" + (contents.live ? "" : " · as the world starts")).monospacedDigit()
-            }
-        }
-        let carried = contents.carried
-        DisclosureGroup(isExpanded: $showCarried) {
-            ForEach(carried) { s in
-                if s.object?.room == contents.room {
-                    SpriteRow(world: contents.world, sprite: s, drawn: contents.recorded).tag(s.id)
-                } else {
-                    SpriteRow(world: contents.world, sprite: s, drawn: false, room: s.object?.room)
-                }
-            }
-        } label: {
-            LabeledContent("Carried objects") { Text("\(carried.count)").monospacedDigit() }
-        }
-        .help("HELD_OBJECT and the objects that follow it or the player (OBJ_LINK); those in another room with its number")
-        DisclosureGroup(isExpanded: $model.showSprites) {
-            ForEach(contents.others) { s in
-                SpriteRow(world: contents.world, sprite: s, drawn: true).tag(s.id)
-            }
-        } label: {
-            LabeledContent("Other sprites drawn") {
-                Text(!contents.live ? "room not drawn" : contents.recorded ? "\(contents.others.count)" : "").monospacedDigit()
-            }
-        }
-        .help("Robots and the world's own code: while open, the room is drawn once more each tick to record them")
-    }
-
-    /// The wires of the room's objects, hot or off.
-    @ViewBuilder
-    private func wires(_ contents: RoomContents) -> some View {
-        if !contents.wires.isEmpty {
-            DisclosureGroup(isExpanded: $showWires) {
-                ForEach(contents.wires) { w in
-                    WireRow(wire: w).tag(w.id)
-                }
-            } label: {
-                LabeledContent("Wires") {
-                    Text("\(contents.wires.count) · \(contents.wires.count { $0.wire.hot }) hot").monospacedDigit()
-                }
-            }
-        }
-    }
-
-    /// The room's texts.
-    @ViewBuilder
-    private func texts(_ world: World, room: Int) -> some View {
-        let texts = world.textsInRoom(room)
-        if !texts.isEmpty {
-            DisclosureGroup(isExpanded: $showTexts) {
-                ForEach(texts.map(world.text)) { t in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(format: "#%02X at ($%02X,$%02X) style %d colour %d", t.id, t.x, t.y, t.style, t.color))
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                        Text(t.string).font(.caption.monospaced())
-                    }
-                }
-            } label: {
-                LabeledContent("Texts") { Text("\(texts.count)").monospacedDigit() }
-            }
-        }
-    }
-
     /// The native routines with their entry points, each with a switch: under
     /// *Engine* the engine's (`Native.all`, as the loader's code check chose
     /// them; *All* switches them all), drawing on the native layer (marked;
     /// off: the Apple's pixels), and those whose code differs (left out);
     /// under *Loader* the loader's.
-    private var natives: some View {
+    @ViewBuilder
+    private func natives(_ world: World) -> some View {
         let natives = model.natives(world: world)
         let on = natives.count { !model.nativesOff.contains($0.native.name) }
         let summary = world.codeCheck.map { (on == natives.count ? "\(on)" : "\(on) of \(natives.count) on") + " · \($0.variant)" }
             ?? "none: unknown version"
         let differing = world.codeCheck?.differing ?? []
-        return DisclosureGroup(isExpanded: $showNatives) {
+        LabeledContent("On · version") { Text(summary).monospacedDigit() }
+        Group {
             if !natives.isEmpty || !differing.isEmpty {
                 Text("Engine").font(.caption).foregroundStyle(.secondary)
                     .help("The engine's routines, the same in every world (the worlds' own code always runs as 6502 code)")
@@ -233,7 +219,7 @@ struct CurrentRoomPanel: View {
             ForEach(natives, id: \.native.name) { n in
                 nativeSwitch(n.native.name, String(format: "$%04X", n.entry), onLayer3: true)
                     .help("Its drawing on the native layer, drawn by the Mac at its resolution in the order the game draws "
-                          + "(texts in SF Mono Medium, sprites without colour fringes); the original code runs as ever, "
+                          + "(texts in SF Mono Medium; sprites and robots as the Apple shows them, black transparent); the original code runs as ever, "
                           + "its cycles the Apple's. Off: the Apple's pixels. From the next page drawn")
             }
             ForEach(differing, id: \.self) { name in
@@ -256,8 +242,6 @@ struct CurrentRoomPanel: View {
                     .help("The menu's and the intro's drawing in Swift, at once: the intro's tunes don't wait for "
                           + "the pictures. Off: the original 6502 code draws, taking its time")
             }
-        } label: {
-            LabeledContent("Native routines") { Text(summary).monospacedDigit() }
         }
     }
 
@@ -326,7 +310,7 @@ private struct PointerReadout: View {
 }
 
 /// A wire: its object, the object at the other end, hot (orange) or off, and its ends.
-private struct WireRow: View {
+struct WireRow: View {
     let wire: RoomWire
 
     var body: some View {
@@ -346,7 +330,7 @@ private struct WireRow: View {
 /// A sprite as drawn: an object with its number, sprite, colour, place, flags,
 /// link and whether the player holds it, or another sprite with the routine
 /// that drew it.
-private struct SpriteRow: View {
+struct SpriteRow: View {
     let world: World
     let sprite: RoomSprite
     /// The sprites drawn were recorded: an object without a draw was not on the page.

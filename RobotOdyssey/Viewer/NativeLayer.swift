@@ -77,16 +77,21 @@ enum TextFont: String, CaseIterable, Identifiable {
 ///   cells (the font's ─ widened), an accent another text draws over a
 ///   letter in the accented letter.  The arrows and shafts come from SF Mono
 ///   (`TextFont.arrows`), ← and → lowered onto their shafts' line.
-/// * **Sprites** (DRAW_SPRITE) as their bits: each set bit two pixels across
-///   and a line high, filled in the colour its patterns show
-///   (`Screen.colour`), without the Apple's colour fringes; the bits not set
-///   are transparent: what is under the sprite shows.
+/// * **Sprites** (DRAW_SPRITE) and the **robots** (DRAW_ROBOTS: the bits
+///   it wrote, `LayerBytes`) as the Apple shows them in the screen's
+///   `style`: each run of them between texts drawn in order on a black page
+///   of its own (as DRAW_SPRITE draws a sprite, `LayerSprite.draw`), shown
+///   by Apple2Kit's hi-res renderer (`Screen.overlay`): colour fringes,
+///   gaps and the half-pixel shift as the Apple's (green on the monochrome
+///   screen), every black dot transparent.
 struct NativeLayer: View, Equatable {
     /// The texts' font.
     static let font = TextFont.sfMonoMedium
 
     let items: [LayerItem]
-    let mono: Bool
+    let style: Screen.Style
+
+    private var mono: Bool { style == .monochrome }
 
     var body: some View {
         Canvas { context, size in
@@ -94,43 +99,48 @@ struct NativeLayer: View, Equatable {
             let texts = items.compactMap { item -> DrawnText? in if case .text(let t) = item { t } else { nil } }
             let characters = DrawnText.characters(texts)
             var t = 0
+            var drawings: [LayerItem] = []
             for item in items {
-                switch item {
-                case .text(let text):
+                if case .text(let text) = item {
+                    draw(drawings, in: context, size: size)
+                    drawings = []
                     draw(text, characters[t], in: context, scale: scale)
                     t += 1
-                case .sprite(let sprite):
-                    draw(sprite, in: context, scale: scale)
+                } else {
+                    drawings.append(item)
                 }
             }
+            draw(drawings, in: context, size: size)
         }
         .allowsHitTesting(false)
     }
 
-    /// A sprite's set bits, two pixels a bit (bit 6 on the left), row 0 at
-    /// the bottom; half a pixel to the right with the palette bit, as the
-    /// Apple shows its bytes.
-    private func draw(_ sprite: LayerSprite, in context: GraphicsContext, scale: CGSize) {
-        let rgb = mono ? Screen.monoRGB
-            : Screen.colour(patternEven: sprite.patternEven, patternOdd: sprite.patternOdd) ?? .init(r: 0, g: 0, b: 0)
-        let shift: CGFloat = sprite.patternEven & 0x80 != 0 ? 0.5 : 0
-        var path = Path()
-        for (r, bits) in sprite.rows.enumerated() where bits != 0 {
-            let line = HiresScreen.height - 1 - (sprite.y + r)
-            guard line >= 0 else { continue }
-            var k = 6
-            while k >= 0 {
-                guard bits >> k & 1 != 0 else { k -= 1; continue }
-                // A run of set bits: one rectangle.
-                var end = k
-                while end > 0, bits >> (end - 1) & 1 != 0 { end -= 1 }
-                let x = CGFloat(2 * sprite.x + 2 * (6 - k)) + shift
-                path.addRect(CGRect(x: x * scale.width, y: CGFloat(line) * scale.height,
-                                    width: CGFloat(2 * (k - end + 1)) * scale.width, height: scale.height))
-                k = end - 1
+    /// Sprites and robots drawn one after the other, on a page of their
+    /// own, as the Apple shows it in `style`, black transparent.
+    private func draw(_ drawings: [LayerItem], in context: GraphicsContext, size: CGSize) {
+        guard !drawings.isEmpty else { return }
+        var screen = HiresScreen()
+        var top = HiresScreen.height, bottom = 0
+        for item in drawings {
+            let lines: Range<Int>
+            switch item {
+            case .sprite(let sprite):
+                sprite.draw(on: &screen)
+                lines = sprite.lines
+            case .bytes(let bytes):
+                bytes.draw(on: &screen)
+                lines = bytes.lines
+            case .text:
+                continue
             }
+            guard !lines.isEmpty else { continue }
+            top = min(top, lines.lowerBound)
+            bottom = max(bottom, lines.upperBound)
         }
-        context.fill(path, with: .color(colour(rgb)))
+        guard top < bottom, let image = Screen.overlay(screen, lines: top ..< bottom, style: style) else { return }
+        let lineHeight = size.height / CGFloat(HiresScreen.height)
+        context.draw(Image(decorative: image, scale: 1).interpolation(.none),
+                     in: CGRect(x: 0, y: CGFloat(top) * lineHeight, width: size.width, height: CGFloat(bottom - top) * lineHeight))
     }
 
     private func colour(_ rgb: Screen.RGB) -> Color {

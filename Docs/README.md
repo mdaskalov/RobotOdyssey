@@ -21,7 +21,7 @@ faithful Swift version.
 
 * **Viewer app** (macOS, SwiftUI): opens the v1.0/v1.1 disk images and storage
   disks, shows all nine worlds and the saved games room by room, with
-  the *Current Room* panel, hover read‑out and exits; the rooms in an 8×8 grid or on a map
+  the sidebar's *Current Room*, hover read‑out and exits; the rooms in an 8×8 grid or on a map
   of how they connect.
 * **The game runs and can be played.** Each world's main loop
   runs on the 6502 emulator as in the game, tick after tick at the original
@@ -62,7 +62,7 @@ faithful Swift version.
   ported to Swift so far: the robot drawing, the input (READ_INPUT,
   DETECT_JOYSTICK and the levels' player routines), the object motion (moving objects across
   rooms, walls, screen edges, Engine.md "Input") and the sound player.
-  Each native has a switch in the *Current Room* panel's *Native routines*
+  Each native has a switch in the sidebar's *Native routines*
   (under *Engine*, with *All*; the loader's under *Loader*), kept between launches; off, the original code runs there from the
   next instruction on (Frontends.md). The loader's intro skip (PLAY_INTRO)
   has one too: off, Robotropolis' intro plays as on the Apple. The menu's
@@ -263,10 +263,14 @@ of a name already loaded is left out. Each
 version keeps one side A and one side B: the first one loaded wins, later
 sides of the same version are ignored (listed under *Notes*). Without disks
 the window shows the game's title screen (`Data/ro_title.py`); the app icon is
-robot 2, Scanner, the blue one, as the engine draws it (`Data/ro_icon.py`). Pick a world in the sidebar and a room
-in the *World* panel below the canvas (`WorldPanel`, shown or hidden from View
-or the toolbar). Its sections fold like the *Current Room* panel's, their headers stay on top
-as the panel scrolls: *Rooms* – *Grid* shows all 64 rooms (room *n* at column
+robot 2, Scanner, the blue one, as the engine draws it (`Data/ro_icon.py`). The window is the game with one
+sidebar on the left (`Sidebar`, View ▸ Sidebar ⌘1): *Current Room* (the room's
+properties, then its lists as lines), *Game*, the disks' worlds with the
+selected world's lists as lines under *World*, and *Native routines*. Each
+line names a list and how many there are in it; choosing it shows the list
+in the details below the canvas (`WorldPanel`, View ▸ Details ⌘2 or its ✕),
+one at a time, its header staying on top as it scrolls. Pick a world in the
+sidebar and a room in the world's *Rooms*: *Rooms* – *Grid* shows all 64 rooms (room *n* at column
 *n*%8, row *n*/8), *Map* shows the rooms as they connect (`WorldMap`),
 zoomable, with each room's number on it; *Wall types* – the tile patterns of
 the rooms' walls and floors (the engine's colours, 8‑$13 dithered), each with
@@ -303,7 +307,7 @@ when playing it follows the player; scrolled to the other sections, the panel
 stays there. Arrow keys
 follow exits. Hover shows object coordinates and the sprite or wire under
 the pointer. Option‑ or Control‑click a sprite or a wire to select it in the
-*Current Room* panel on the right (the canvas outlines it in yellow; a
+sidebar's *Current Room* lists (the canvas outlines it in yellow; a
 press of ⌘ alone gives the game the mouse, Frontends.md "Input"). The
 panel shows the room's properties (the floor and wall colours with their
 tiles, the first object with its sprite, the last sound the game played),
@@ -312,10 +316,10 @@ world's state where the draw phase of the page on screen started
 (`GameLoop.memory`), so objects the code moves or turns into other sprites
 (Level 1's room $0E rewrites sprites $29 and $2C into a robot in its first
 tick) show as they are drawn, and wires as hot (orange, colour 5: the only
-colour the gates and thrusters take for on) or off. *Objects*, *Other
-sprites drawn*, *Wires* and *Texts* are folded like the native routines.
-While *Other sprites drawn* is open (and
-the *Current Room* panel shown) the draw phase runs once more each tick, as 6502 code
+colour the gates and thrusters take for on) or off. *Objects in
+the room*, *Carried objects*, *Other sprites drawn*, *Wires* and *Texts* are
+lines of the sidebar's *Current Room*, their lists shown below the canvas.
+While *Other sprites drawn* is shown there the draw phase runs once more each tick, as 6502 code
 only, and every DRAW_SPRITE is recorded with the routine of the main loop
 that drew it (`GameLoop.sprites`): objects (DRAW_ROOM_OBJECTS), robots
 (DRAW_ROBOTS, DRAW_ROBOT_INTERIOR) and the world's own code (by address);
@@ -335,7 +339,7 @@ once and its page is on screen right away; the next tick waits until the
 clock has caught up, so the ticks keep their pace (`GameLoop.run`,
 Engine.md). A key typed waits at most a tick, rather than up to two on the
 Apple. The toolbar and the Machine menu have *Pause/Run* (also the space bar), *Step*
-(one tick, when paused) and *Restart*; the *Current Room* panel's *Game* section shows
+(one tick, when paused) and *Restart*; the sidebar's *Game* section shows
 the tick and ticks/s, how the room is drawn and, folded, the native routines
 in use with their entry points (and any routine the loader found modified,
 which runs as 6502 code), each with a switch; marked among them, the
@@ -369,13 +373,13 @@ a tick as with Ctrl; further, 2 then 4 across; all the way (and the d‑pad),
 7 across and 15 up or down. A corner moves fully both ways, as the Apple
 joystick's square gate does. The keyboard keeps working: a key switches the
 game to the keyboard, moving the stick back to the joystick. The
-*Current Room* panel's *Game* section names the controller. When a world hands
+sidebar's *Game* section names the controller. When a world hands
 back to the loader (the menu, the next level, saving) the loader runs
 (Loader.md): the canvas shows its screens, the keys go to it (the menu:
 space or the arrow keys to choose, Return to load; the saving prompts; the
 arrow keys are the Apple's there), and when it starts a
 world the sidebar selects that world and the game goes on there; the
-*Current Room* panel's *Drive* shows the disk in the drive and can insert another.
+sidebar's *Game* ▸ *Drive* shows the disk in the drive and can insert another.
 *Restart* starts the selected world again from its start‑up state. *Step*
 stops inside a tick that waits for a key. *Sound* plays the game's sounds
 (the game stops while one plays, as on the Apple; Ctrl‑S is the game's own
@@ -391,7 +395,7 @@ window so the room fills its space exactly, the panels shown keeping their
 size, or, when the screen has no room for that, fills the screen and
 switches to Fit; resizing the window by hand, or a panel leaving the room
 less space than the zoom needs, switches to Fit too:
-`WindowSizer`), then the panels Levels, World, Current Room (⌘1–3); Machine – Play (⇧⌘P),
+`WindowSizer`), then the panels Sidebar and Details (⌘1–2); Machine – Play (⇧⌘P),
 Pause/Run (⌘P), Step Tick (⌘T), Restart World (⌘R), Sound ▸ Enable Sound
 and Volume (a slider, `VolumeMenuItem`, as Apple2Emu's; the volume kept, half
 by default as Apple2Kit's), and giving the game the mouse (as ⌘ alone does).
@@ -412,7 +416,7 @@ A second target, `RobotOdysseyTV` (its own scheme, bundle id
 only). It compiles the `RobotOdyssey/` folder – engine, model, natives,
 symbols, `ViewerModel`, `RoomCanvas`, the asset catalog and the bundled disks
 – without the Mac's panels (`RobotOdyssey.swift`, `ContentView.swift`,
-`WorldView`, `WorldPanel`, `WorldMapView`, `CurrentRoomPanel`: the target's
+`WorldView`, `WorldPanel`, `WorldMapView`, `CurrentRoomPanel` (the `Sidebar`): the target's
 membership exceptions in the project; `RoomCell` is shared), plus
 `RobotOdysseyTV/`: the game full screen from launch (`TVGameView`), the
 world played last (else the first), following the player and the loader.

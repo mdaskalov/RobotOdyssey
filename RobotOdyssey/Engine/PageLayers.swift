@@ -110,6 +110,7 @@ nonisolated final class PageLayers {
 nonisolated enum LayerItem: Equatable {
     case text(DrawnText)
     case sprite(LayerSprite)
+    case bytes(LayerBytes)
 }
 
 /// A sprite DRAW_SPRITE drew: its 16 rows (row 0 at the bottom), each bit
@@ -134,6 +135,86 @@ nonisolated struct LayerSprite: Equatable {
         patternEven = mem[\.patternEven]
         patternOdd = mem[\.patternOdd]
     }
+
+    /// The lines (top line first) its rows with bits set are on.
+    var lines: Range<Int> {
+        let set = rows.indices.filter { rows[$0] != 0 }
+        guard let low = set.first, let high = set.last else { return 0 ..< 0 }
+        return max(0, HiresScreen.height - 1 - (y + high)) ..< max(0, HiresScreen.height - (y + low))
+    }
+
+    /// Draws it on `screen` as DRAW_SPRITE draws it on the page: each set
+    /// bit's two pixels from PATTERN_EVEN/ODD by the byte's column (their
+    /// unset pattern bits black), the palette bit of every byte it touches
+    /// the pattern's, and, at a byte boundary, the palette bit of the empty
+    /// byte after its row.
+    func draw(on screen: inout HiresScreen) {
+        let first = 2 * x / 7, shift = 2 * x % 7
+        let span = shift == 0 ? 2 : 3
+        for (r, bits) in rows.enumerated() where bits != 0 {
+            let line = HiresScreen.height - 1 - (y + r)
+            guard line >= 0 else { continue }
+            let start = line * HiresScreen.bytesPerLine
+            var masks = [UInt8](repeating: 0x80, count: span)
+            for i in 0 ..< 7 where bits & (0x40 >> i) != 0 {
+                for q in [shift + 2 * i, shift + 2 * i + 1] { masks[q / 7] |= 1 << (q % 7) }
+            }
+            for (k, m) in masks.enumerated() where first + k < HiresScreen.bytesPerLine {
+                let b = start + first + k, pattern = (first + k) & 1 == 0 ? patternEven : patternOdd
+                screen.bytes[b] = screen.bytes[b] & ~m | m & pattern
+            }
+            if shift == 0, first + 2 < HiresScreen.bytesPerLine, screen.bytes[start + first + 2] == 0 {
+                screen.bytes[start + first + 2] = 0x80 & patternEven
+            }
+        }
+    }
+}
+
+/// What a routine drew on a page as the bits it wrote (the robots,
+/// `RobotDrawing`): each byte it wrote to, the bits it set or cleared there
+/// and their values.  On a page of its own it is drawn over what is there,
+/// as on the Apple.
+nonisolated struct LayerBytes: Equatable {
+    /// Each byte: its index in a `HiresScreen` (line × 40 + column) << 16,
+    /// the bits written << 8, the byte.
+    let bytes: [UInt32]
+    /// The lines (top line first) it wrote on.
+    let lines: Range<Int>
+
+    /// The bits `mask` has set in a page's 8K (as in memory), with their
+    /// values in `page` (its 8K); nil: none.
+    init?(mask: [UInt8], page: ArraySlice<UInt8>) {
+        var bytes: [UInt32] = [], top = HiresScreen.height, bottom = 0
+        for (offset, bits) in mask.enumerated() where bits != 0 {
+            let index = LayerBytes.screenIndex[offset]
+            guard index >= 0 else { continue }
+            let line = index / HiresScreen.bytesPerLine
+            top = min(top, line)
+            bottom = max(bottom, line + 1)
+            bytes.append(UInt32(index) << 16 | UInt32(bits) << 8 | UInt32(page[page.startIndex + offset]))
+        }
+        guard !bytes.isEmpty else { return nil }
+        self.bytes = bytes
+        lines = top ..< bottom
+    }
+
+    /// Draws it on `screen`: its bits in place of those there.
+    func draw(on screen: inout HiresScreen) {
+        for b in bytes {
+            let index = Int(b >> 16), bits = UInt8(truncatingIfNeeded: b >> 8), value = UInt8(truncatingIfNeeded: b)
+            screen.bytes[index] = screen.bytes[index] & ~bits | value & bits
+        }
+    }
+
+    /// For each offset in a page's 8K, its index in a `HiresScreen`; -1:
+    /// none (the bytes between the lines).
+    private static let screenIndex: [Int] = {
+        var index = [Int](repeating: -1, count: PageLayers.pageSize)
+        for (line, offset) in HiresScreen.lineOffset.enumerated() {
+            for column in 0 ..< HiresScreen.bytesPerLine { index[offset + column] = line * HiresScreen.bytesPerLine + column }
+        }
+        return index
+    }()
 }
 
 /// A page as the canvas shows it: as the game drew it (layer 1, `page`), its

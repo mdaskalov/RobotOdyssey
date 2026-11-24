@@ -31,12 +31,10 @@ struct GameCommands: Commands {
                 }
             }
             Divider()
-            Toggle("Levels", isOn: $model.showLevels)
+            Toggle("Sidebar", isOn: $model.showSidebar)
                 .keyboardShortcut("1")
-            Toggle("World", isOn: $model.showWorld)
+            Toggle("Details", isOn: $model.showDetails)
                 .keyboardShortcut("2")
-            Toggle("Current Room", isOn: $model.showCurrentRoom)
-                .keyboardShortcut("3")
             Divider()
         }
         CommandMenu("Machine") {

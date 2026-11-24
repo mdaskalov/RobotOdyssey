@@ -66,18 +66,32 @@ final class ViewerModel {
     var zoom = UserDefaults.standard.integer(forKey: "zoom") {
         didSet { UserDefaults.standard.set(zoom, forKey: "zoom") }
     }
-    /// Counts the zooms chosen from the menu (`chooseZoom`), the same one
-    /// again too: on the Mac the window is sized to it (`WindowSizer`).
-    private(set) var zoomChosen = 0
-    /// The space the canvas has in the window (the Mac's `WorldView`), for
-    /// the window's size at a zoom.  Too small for the zoom (a panel shown,
-    /// the window made smaller) the zoom becomes Fit.
+    /// Counts the times the window is to be sized for the zoom: a zoom chosen
+    /// from the menu (`chooseZoom`, the same one again too), or with a zoom a
+    /// panel shown or hidden.  On the Mac `WindowSizer` sizes it.
+    private(set) var windowSizings = 0
+    /// The sizing asked for shows the details: the window grows by
+    /// `detailsHeight` for them.  Otherwise it keeps its height with the
+    /// details shown, they taking what the room leaves.
+    @ObservationIgnored private(set) var growsDetails = false
+    /// The space the canvas has in the window (the Mac's `WorldView`).  Too
+    /// small for the zoom (the window made smaller) the zoom becomes Fit.
     @ObservationIgnored var canvasSpace = CGSize.zero {
         didSet { checkZoom() }
     }
+    /// The space of the canvas and the details below it (the Mac's
+    /// `WorldView`), for the window's size at a zoom.
+    @ObservationIgnored var viewSpace = CGSize.zero
     /// The window is being sized for the zoom (`WindowSizer`): its sizes on
     /// the way leave the zoom as it is.
     @ObservationIgnored var sizingWindow = false
+    /// The details' height: with Fit as set by their handle; with a zoom the
+    /// space the room leaves them, kept for when they are shown again.
+    var detailsHeight = UserDefaults.standard.object(forKey: "worldHeight") as? Double ?? 320 {
+        didSet { UserDefaults.standard.set(detailsHeight, forKey: "worldHeight") }
+    }
+    /// The details are never lower (with the line above them, 1 point).
+    static let minDetailsHeight = 100.0
 
     /// The room at `zoom` fits in `space` (Fit always does).
     func zoomFits(_ space: CGSize) -> Bool {
@@ -93,29 +107,55 @@ final class ViewerModel {
     /// View ▸ Zoom: `zoom` set, the window sized to it.
     func chooseZoom(_ zoom: Int) {
         self.zoom = zoom
-        zoomChosen += 1
+        sizeWindow(growingDetails: false)
     }
-    /// The panels (the Mac's View menu): the worlds on the left, the world's
-    /// rooms, sprites, sounds… below the canvas, the current room on the
-    /// right.  The app starts with none of them, the game alone.
-    var showLevels = false
-    var showWorld = false
-    var showCurrentRoom = false {
-        didSet { showLive() }
+
+    /// With a zoom the window sized for it (the panels shown); the canvas's
+    /// sizes until then leave the zoom as it is.
+    private func sizeWindow(growingDetails: Bool) {
+        guard zoom > 0 else { return }
+        growsDetails = growingDetails
+        sizingWindow = true
+        windowSizings += 1
+    }
+
+    /// The panels (the Mac's View menu): the sidebar on the left (the current
+    /// room, the game, the disks and the world, the native routines, each list
+    /// a line), and below the canvas the details of the line chosen in it
+    /// (`detail`).  The app starts with none of them, the game alone.
+    /// With a zoom the window grows or shrinks for them (`sizeWindow`).
+    var showSidebar = false {
+        didSet {
+            showLive()
+            if showSidebar != oldValue { sizeWindow(growingDetails: false) }
+        }
+    }
+    var showDetails = false {
+        didSet {
+            showLive()
+            if showDetails != oldValue { sizeWindow(growingDetails: showDetails) }
+        }
+    }
+    /// What the details below the canvas show, kept.
+    var detail = UserDefaults.standard.string(forKey: "detailPane").flatMap(DetailPane.init(rawValue:)) ?? .rooms {
+        didSet {
+            UserDefaults.standard.set(detail.rawValue, forKey: "detailPane")
+            showLive()
+        }
+    }
+    /// Shows `pane` below the canvas.
+    func showDetail(_ pane: DetailPane) {
+        detail = pane
+        showDetails = true
     }
     /// The disk images' file dialog is open (File ▸ Open Disk Images…, the toolbar).
     var choosingDisks = false
     /// Object coordinates under the pointer on the canvas (x 0-139, y 0-191
     /// from the bottom), for the current room's read-out.
     var pointer: RoomPoint?
-    /// The current room's other sprites drawn are open: while the panel is
-    /// shown, the selected room's sprites are recorded (`updateContents`).
-    var showSprites = UserDefaults.standard.bool(forKey: "showSprites") {
-        didSet {
-            UserDefaults.standard.set(showSprites, forKey: "showSprites")
-            showLive()
-        }
-    }
+    /// The current room's other sprites drawn are shown below the canvas:
+    /// the selected room's sprites are recorded (`updateContents`).
+    var showSprites: Bool { showDetails && detail == .otherSprites }
 
     /// Pauses the selected world's main loop (`runGame`).
     var paused = false {
@@ -981,11 +1021,11 @@ final class ViewerModel {
 
     /// Makes `liveContents` what `liveFrame` shows: the draw of the page on
     /// screen once the loop has drawn `room` (again with every new page),
-    /// until then the preview.  Records the sprites only while the current room
-    /// shows them (`showSprites`): that draws the room once more as 6502 code
+    /// until then the preview.  Records the sprites only while the details
+    /// show them (`showSprites`): that draws the room once more as 6502 code
     /// (about 1 ms per tick in a Release build, 10 in a Debug one).
     private func updateContents(_ world: World, _ loop: GameLoop, room: Int, shown: Bool) {
-        let record = showCurrentRoom && showSprites
+        let record = showSprites
         let source = (shown ? "\(room)#\(loop.flips)" : "\(room)#preview") + (record ? "#sprites" : "")
         guard source != contentsSource else { return }
         contentsSource = source
@@ -1072,5 +1112,35 @@ enum StorageDisks {
         guard let folder else { throw CocoaError(.fileNoSuchFile) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(disk.data).write(to: folder.appending(path: disk.name), options: .atomic)
+    }
+}
+
+/// A list the details below the canvas show, chosen as a line in the sidebar:
+/// the current room's contents or the world's.
+enum DetailPane: String, CaseIterable, Identifiable {
+    case roomObjects, carried, otherSprites, roomWires, roomTexts
+    case rooms, wallTypes, sprites, objects, robots, wires, sounds, texts
+
+    var id: String { rawValue }
+
+    /// The current room's, in the sidebar's Current Room section.
+    static let room: [DetailPane] = [.roomObjects, .carried, .otherSprites, .roomWires, .roomTexts]
+    /// The world's, in the sidebar's World section.
+    static let world: [DetailPane] = [.rooms, .wallTypes, .sprites, .objects, .robots, .wires, .sounds, .texts]
+
+    var title: String {
+        switch self {
+        case .roomObjects: "Objects in the room"
+        case .carried: "Carried objects"
+        case .otherSprites: "Other sprites drawn"
+        case .roomWires, .wires: "Wires"
+        case .roomTexts, .texts: "Texts"
+        case .rooms: "Rooms"
+        case .wallTypes: "Wall types"
+        case .sprites: "Sprites"
+        case .objects: "Objects"
+        case .robots: "Robots"
+        case .sounds: "Sounds"
+        }
     }
 }

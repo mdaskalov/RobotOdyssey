@@ -2,36 +2,49 @@
 import AppKit
 import SwiftUI
 
-/// View ▸ Zoom sizes the Mac's window: a zoom of 1…5 makes the canvas's
-/// space (`ViewerModel.canvasSpace`) the room's size, the panels shown
-/// keeping theirs; the window keeps its top left corner and stays on the
-/// screen.  When the screen has no room for it the window fills the
-/// screen and the zoom becomes Fit.  Resizing the window by hand makes
-/// the zoom Fit too.
+/// View ▸ Zoom sizes the Mac's window: a zoom of 1…5 makes it the room's
+/// size plus the toolbar and the sidebar if shown.  With the details shown
+/// the window keeps its height and they take what the room leaves, the
+/// window growing only to give them their least; showing them grows the
+/// window by their height, hiding them shrinks it to the room, and the
+/// sidebar shown or hidden widens or narrows it.  The window keeps its top
+/// left corner and stays on the screen; when the screen has no room for it
+/// the window fills the screen and the zoom becomes Fit.  Resizing the
+/// window by hand makes the zoom Fit too, but for its height with the
+/// details shown: they take it.
 @MainActor
 final class WindowSizer {
     private weak var window: NSWindow?
     private var observer: NSObjectProtocol?
     /// The window is being sized here: not a resize by hand.
     private var sizing = false
+    /// The window's size after its last resize.
+    private var lastSize = CGSize.zero
 
     /// The window the view is in, watched for resizing by hand.
     func attach(_ window: NSWindow, model: ViewerModel) {
         guard window !== self.window else { return }
         if let observer { NotificationCenter.default.removeObserver(observer) }
         self.window = window
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.willStartLiveResizeNotification,
+        lastSize = window.frame.size
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification,
                                                           object: window, queue: .main) { [weak self, weak model] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.sizing, let model, model.zoom != 0 else { return }
-                model.zoom = 0
+                guard let self, let window = self.window else { return }
+                let size = window.frame.size
+                defer { self.lastSize = size }
+                guard !self.sizing, let model, !model.sizingWindow, model.zoom != 0,
+                      !window.styleMask.contains(.fullScreen) else { return }
+                let wider = abs(size.width - self.lastSize.width) > 0.5
+                let higher = abs(size.height - self.lastSize.height) > 0.5
+                if wider || (higher && !model.showDetails) { model.zoom = 0 }
             }
         }
     }
 
-    /// The zoom chosen: the window sized for it, and again once laid out
-    /// (a panel held to the window's size grows with it); then, if the room
-    /// still has no room for it, the zoom becomes Fit.
+    /// The window sized for the zoom, and again once laid out (a panel
+    /// shown or hidden takes its place); then, if the room still has no
+    /// room for it, the zoom becomes Fit.
     func choose(_ model: ViewerModel) {
         model.sizingWindow = true
         apply(model)
@@ -47,19 +60,27 @@ final class WindowSizer {
     /// The window sized for `model.zoom` (1…5); Fit leaves it as it is.
     private func apply(_ model: ViewerModel) {
         guard model.zoom > 0, let window else { return }
-        let want = CGSize(width: 280 * CGFloat(model.zoom), height: 192 * CGFloat(model.zoom))
-        let space = model.canvasSpace
+        let room = CGSize(width: 280 * CGFloat(model.zoom), height: 192 * CGFloat(model.zoom))
+        let space = model.viewSpace
         guard space.width > 0, space.height > 0 else { return }
+        // The details' least: their line and height.
+        let least = model.showDetails ? ViewerModel.minDetailsHeight + 1 : 0
         if window.styleMask.contains(.fullScreen) {
             // The window's size is the screen's: the zoom if the room fits.
-            if want.width > space.width || want.height > space.height { model.zoom = 0 }
+            if room.width > space.width || room.height + least > space.height { model.zoom = 0 }
             return
         }
         guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
         var frame = window.frame
-        let size = CGSize(width: (frame.width + want.width - space.width).rounded(),
-                          height: (frame.height + want.height - space.height).rounded())
-        if size.width > visible.width || size.height > visible.height {
+        // The window around the view: the toolbar, the sidebar.
+        let chrome = CGSize(width: frame.width - space.width, height: frame.height - space.height)
+        var height = room.height
+        if model.showDetails {
+            height += model.growsDetails ? model.detailsHeight + 1 : max(space.height - room.height, least)
+        }
+        let size = CGSize(width: (chrome.width + room.width).rounded(),
+                          height: min((chrome.height + height).rounded(), visible.height))
+        if size.width > visible.width || chrome.height + room.height + least > visible.height + 0.5 {
             setFrame(visible, of: window)
             model.zoom = 0
             return
@@ -77,6 +98,7 @@ final class WindowSizer {
         sizing = true
         window.setFrame(frame, display: true, animate: true)
         sizing = false
+        lastSize = window.frame.size
     }
 }
 

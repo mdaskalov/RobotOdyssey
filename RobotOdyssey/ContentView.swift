@@ -1,24 +1,25 @@
 import Apple2Kit
 import SwiftUI
 
-/// The window: the worlds on the left, the selected world's room with the
-/// world below it (`WorldView`), the current room on the right; each panel
-/// shown or hidden from the View menu or the toolbar.  The display and the
-/// game view are in the View menu (`GameCommands`).  It starts playing.
+/// The window: the sidebar on the left (the current room, the game, the
+/// disks' worlds and the world, the native routines), the game with the
+/// details chosen in the sidebar below it (`WorldView`); each panel shown or
+/// hidden from the View menu or the toolbar.  The display and the game view
+/// are in the View menu (`GameCommands`).  It starts playing.
 struct ContentView: View {
     @Bindable var model: ViewerModel
-    @AppStorage("levelsWidth") private var levelsWidth = 230.0
+    @AppStorage("sidebarWidth") private var sidebarWidth = 300.0
     /// View ▸ Zoom sizes the window.
     @State private var sizer = WindowSizer()
 
     var body: some View {
         HStack(spacing: 0) {
-            if model.showLevels {
+            if model.showSidebar {
                 HStack(spacing: 0) {
-                    WorldList(model: model)
-                        .frame(width: levelsWidth)
+                    Sidebar(model: model)
+                        .frame(width: sidebarWidth)
                         .clipped()                  // a list reaches up under the toolbar; keep the bar whole
-                    ResizeHandle(size: $levelsWidth, range: 160 ... 400, panel: .leading)
+                    ResizeHandle(size: $sidebarWidth, range: 220 ... 480, panel: .leading)
                 }
                 .transition(.move(edge: .leading))
                 .zIndex(1)                          // the handle above the room
@@ -32,33 +33,9 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .animation(.default, value: model.showLevels)  // as the current room slides
-        .inspector(isPresented: $model.showCurrentRoom) {
-            // The label stays put below the toolbar; the list scrolls under it, not under the bar.
-            VStack(spacing: 0) {
-                Text("Current Room")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                Group {
-                    if let world = model.selectedWorld {
-                        CurrentRoomPanel(model: model, world: world)
-                    } else {
-                        ContentUnavailableView("No World", systemImage: "sidebar.trailing")
-                    }
-                }
-                .frame(maxHeight: .infinity)
-                .clipped()
-            }
-            .overlay(alignment: .leading) {
-                HStack { Divider() }                // SwiftUI's inspector column has none of its own
-            }
-            .inspectorColumnWidth(min: 260, ideal: 320, max: 480)
-        }
+        .animation(.default, value: model.showSidebar)
         .background(WindowReader { sizer.attach($0, model: model) })
-        .onChange(of: model.zoomChosen) { sizer.choose(model) }
+        .onChange(of: model.windowSizings) { sizer.choose(model) }
         .navigationTitle(model.selectedWorld?.name ?? "Robot Odyssey")
         .toolbar { toolbar }
         .fileImporter(isPresented: $model.choosingDisks, allowedContentTypes: ViewerModel.diskTypes,
@@ -108,12 +85,10 @@ struct ContentView: View {
         }
         ToolbarSpacer(.fixed)
         ToolbarItemGroup {
-            Toggle("Levels", systemImage: "sidebar.leading", isOn: $model.showLevels)
-                .help("Show or hide the levels")
-            Toggle("World", systemImage: "rectangle.bottomthird.inset.filled", isOn: $model.showWorld)
-                .help("Show or hide the world: its rooms, wall types, sprites, sounds, texts, objects, robots and wires")
-            Toggle("Current Room", systemImage: "sidebar.trailing", isOn: $model.showCurrentRoom)
-                .help("Show or hide the current room: its properties, the running game, its contents")
+            Toggle("Sidebar", systemImage: "sidebar.leading", isOn: $model.showSidebar)
+                .help("Show or hide the sidebar: the current room, the game, the disks and the world, the native routines")
+            Toggle("Details", systemImage: "rectangle.bottomthird.inset.filled", isOn: $model.showDetails)
+                .help("Show or hide the details below the game: the list chosen in the sidebar")
         }
     }
 
@@ -133,30 +108,6 @@ struct ContentView: View {
                  + "or a folder containing them. Storage disks with saved games can be added too.")
         } actions: {
             Button("Open Disk Images…") { model.choosingDisks = true }
-        }
-    }
-}
-
-private struct WorldList: View {
-    @Bindable var model: ViewerModel
-
-    var body: some View {
-        List(selection: $model.selectedWorldID) {
-            ForEach(model.groups) { group in
-                Section(group.title) {
-                    ForEach(group.worlds) { world in
-                        Label(world.name, systemImage: world.kind.systemImage).tag(world.id)
-                    }
-                }
-            }
-            if !model.messages.isEmpty {
-                Section("Notes") {
-                    ForEach(model.messages, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-                }
-            }
-            if !model.disks.isEmpty {
-                Button("Close All Disks", role: .destructive) { model.closeAll() }
-            }
         }
     }
 }

@@ -1,7 +1,7 @@
 # Switches: original against native, Apple against modern – plan
 
 Thoughts (2026‑11‑03); step 1, the switches, is built (below). The idea: switches in
-the *Current Room* panel that turn each native routine on or off, and a modern front
+the *Current Room* panel (now the sidebar's *Native routines*) that turn each native routine on or off, and a modern front
 end (the Mac drawing over the page, modern sound) beside the Apple's, so every
 improvement can be seen next to the original and compared with it.
 
@@ -61,13 +61,15 @@ between two kinds of change:
 > **Branch `layers` (2026‑11‑23):** the Swift natives below (movement,
 > input, the robot drawing, PLAY_SOUNDS, the plots and lines) are removed:
 > every engine routine runs as the original 6502 code, its cycles the
-> Apple's, and the only engine natives are DRAW_TEXT, DRAW_BIG_TEXT and
-> DRAW_SPRITE, which draw on the native layer (below). `native_check` and
-> `layer_check` are gone with them. The loader's natives stay. The rest of
+> Apple's, and the only engine natives are DRAW_TEXT, DRAW_BIG_TEXT,
+> DRAW_SPRITE and the robot drawing (DRAW_ROBOTS, DRAW_ROBOT_INTERIOR; back
+> 2026‑11‑23 as traced natives), which draw on the native layer (below).
+> `native_check` and `layer_check` are gone with them; `robot_check` checks
+> the robot drawing's port. The loader's natives stay. The rest of
 > this section describes main.
 
 Built (2026‑11‑03): each native the world's code check allows has a
-switch in the *Current Room* panel's *Native routines* list (its entry point beside
+switch in the sidebar's *Native routines* (its entry point beside
 it, what it reproduces in its help), under *Engine* with *All* over them
 (mixed while some are off), the loader's under *Loader* (the user,
 2026‑11‑05: headers, so it shows which natives the game's engine uses); the names switched off are kept in the user defaults
@@ -149,8 +151,20 @@ canvas shows the page on screen (`Machine.shownFrame`).
   entry the item is read from the parameters; the routine's code runs up to
   its RTS, its writes kept out of the shadow; the item goes on layer 3 of
   the page the engine draws on (LINE_HIGH_TABLE's). The natives inside one
-  (big text's letters are DRAW_SPRITE's) run as its code. Its cycles count
-  (no `.ignoresCycles`).
+  (big text's letters are DRAW_SPRITE's, the robots' sprites) run as its
+  code. Its cycles count (no `.ignoresCycles`).
+* **The robots** (the user, 2026‑11‑23: their animations were hidden under
+  their bodies, the window's and the bar's plots and lines on the shadow):
+  DRAW_ROBOTS and DRAW_ROBOT_INTERIOR of each engine (`Native.all(variant)`,
+  left out where their code or that of the drawing routines they call
+  differs), their item made by the Swift port of the robot drawing from
+  main (`RobotDrawing`, `RobotDrawing+Graphics`) run on a copy of memory:
+  it draws on the copy's page as the code draws, byte for byte, and notes
+  the bits it writes (`LayerBytes`: the bits and their values). The
+  original code then runs on the machine as ever. `Data/robot_check.sh`
+  compares the port with the code: in every world 1000 calls with the
+  robots' state made up at random, memory the same and every bit the code
+  changed on the page noted (0 failures, 2026‑11‑23).
 * **Switched off** (by its name, `nativesOff`, `Apple2Machine.switchedOff`):
   the routine draws on the shadow as on the page, the Apple's pixels. From
   the next call. The other drawing routines (PLOT, the lines, the tiles)
@@ -171,10 +185,18 @@ canvas shows the page on screen (`Machine.shownFrame`).
   DEL ← → ↑ ↓, ^ a bullet, \` and " the quotes “ ”, ' ’; hyphens next to an
   arrow are its shaft; an accent another text draws over a letter is merged
   into it. The arrows and their shafts come from SF Mono.
-* **Sprites** as their bits: each set bit two pixels across and a line
-  high, filled in the colour its patterns show (`Screen.colour`), half a
-  pixel to the right with the palette bit, without the Apple's colour
-  fringes; the bits not set are transparent.
+* **Sprites and robots** as the Apple shows them in the display mode
+  (Color, Color Filled, Mono; the user, 2026‑11‑23: "look like the original
+  in the corresponding mode"): each run of them between texts is drawn in
+  order on a black page of its own (a sprite as DRAW_SPRITE draws it,
+  `LayerSprite.draw`; a robot's bits over what is there, so its window and
+  bar lie over its body) and shown by Apple2Kit's hi-res renderer as an
+  overlay (`Screen.overlay`), every black dot transparent (the user,
+  2026‑11‑23: "everything what's black should be transparent": a sprite's
+  black pattern pixels, the blanks under the robots' windows). Fringes,
+  gaps and the half-pixel shift are the Apple's; one bitmap per run, so no
+  seams between sprites at any scale. Next to the shadow's own pixels the
+  colours are as on a black page.
 * Checked: memory and cycles the same with the layers kept, without them,
   and with the natives switched off, 120 ticks in every world (a scratch
   probe, 2026‑11‑23); with the natives off the shadow is the page.

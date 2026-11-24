@@ -10,11 +10,12 @@ enum RoomsLayout: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// The selected world below the canvas, each part a section that folds as
-/// the current room's do: its rooms (in an 8x8 grid or on the map of how they
-/// connect), wall types, sprites, sounds (to play), texts, objects, robots
-/// and wires, as the running loop last drew the selected room
-/// (`ViewerModel.contents`).  Click one to go to its room.
+/// Below the canvas, the list chosen in the sidebar (`ViewerModel.detail`):
+/// the current room's objects, carried objects, other sprites drawn, wires
+/// and texts, or the world's rooms (in an 8x8 grid or on the map of how they
+/// connect), wall types, sprites, objects, robots, wires, sounds (to play)
+/// and texts, as the running loop last drew the selected room
+/// (`ViewerModel.contents`).  Click one to go to its room or select it.
 struct WorldPanel: View {
     var model: ViewerModel
     let world: World
@@ -24,47 +25,94 @@ struct WorldPanel: View {
     static let contents = "WorldPanel.contents"
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("World").font(.headline)
-                Text(world.name).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            GeometryReader { geo in
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                            RoomsSection(model: model, world: world, width: geo.size.width - 32) { row, map in
-                                follow(row, map: map, scroll)
-                            }
-                            WallTypesSection(model: model, world: world)
-                            SpritesSection(model: model, world: world)
-                            SoundsSection(model: model, world: world)
-                            TextsSection(model: model, world: world)
-                            ObjectsSection(model: model, world: world)
-                            RobotsSection(model: model, world: world)
-                            WiresSection(model: model, world: world)
-                        }
-                        .coordinateSpace(.named(Self.contents))
+        GeometryReader { geo in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                        pane(width: geo.size.width - 32, scroll)
                     }
-                    .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { scrolled.geometry = $1 }
+                    .coordinateSpace(.named(Self.contents))
                 }
+                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { scrolled.geometry = $1 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func pane(width: CGFloat, _ scroll: ScrollViewProxy) -> some View {
+        switch model.detail {
+        case .roomObjects: RoomObjectsSection(model: model, world: world)
+        case .carried: CarriedSection(model: model, world: world)
+        case .otherSprites: OtherSpritesSection(model: model, world: world)
+        case .roomWires: RoomWiresSection(model: model, world: world)
+        case .roomTexts: RoomTextsSection(model: model, world: world)
+        case .rooms:
+            RoomsSection(model: model, world: world, width: width) { row, map in follow(row, map: map, scroll) }
+        case .wallTypes: WallTypesSection(model: model, world: world)
+        case .sprites: SpritesSection(model: model, world: world)
+        case .objects: ObjectsSection(model: model, world: world)
+        case .robots: RobotsSection(model: model, world: world)
+        case .wires: WiresSection(model: model, world: world)
+        case .sounds: SoundsSection(model: model, world: world)
+        case .texts: TextsSection(model: model, world: world)
         }
     }
 
     /// If the map (`map`, its frame in the contents) is what the panel shows
     /// – it covers the middle – scrolls the panel to have `row` (the selected
-    /// room's) in the middle, and is true; scrolled to the other sections,
-    /// the panel stays there.
+    /// room's) in the middle, and is true; scrolled elsewhere, the panel
+    /// stays there.
     private func follow(_ row: RoomRow, map: CGRect, _ scroll: ScrollViewProxy) -> Bool {
         guard let g = scrolled.geometry, map.height > 0, (map.minY ... map.maxY).contains(g.visibleRect.midY) else {
             return false
         }
         scroll.scrollTo(row, anchor: .center)
         return true
+    }
+
+    /// A pane's line in the sidebar: how many there are of it.
+    static func summary(_ pane: DetailPane, model: ViewerModel, world: World) -> String {
+        let contents = model.contents(world)
+        let live = contents.world
+        switch pane {
+        case .roomObjects:
+            return "\(contents.objects.count)" + (contents.live ? "" : " · as the world starts")
+        case .carried:
+            return "\(contents.carried.count)"
+        case .otherSprites:
+            return !contents.live ? "room not drawn" : contents.recorded ? "\(contents.others.count)" : ""
+        case .roomWires:
+            return "\(contents.wires.count) · \(contents.wires.count { $0.wire.hot }) hot"
+        case .roomTexts:
+            return "\(live.textsInRoom(contents.room).count)"
+        case .rooms:
+            return "\((0 ..< World.roomCount).count { world.isRoomUsed($0) && world.codeRooms[$0] == nil }) used"
+        case .wallTypes:
+            return "\(WallType.all(in: world).count)"
+        case .sprites:
+            return "64 · \(Set(placedObjects(live).map(\.sprite)).count) shown by objects"
+        case .objects:
+            let objects = placedObjects(live).count
+            return "\(objects) in rooms · \(World.objectCount - objects) nowhere"
+        case .robots:
+            return "\(live.robots.count { live.object(Int($0.body)).room != World.nowhere }) in rooms"
+        case .wires:
+            let wires = placedObjects(live).compactMap { live.wire($0.id) }
+            return "\(wires.count) · \(wires.count { $0.hot }) hot"
+        case .sounds:
+            return world.sounds.map { "\($0.count)" } ?? "no sound table found"
+        case .texts:
+            return "\(allTexts(live).count)"
+        }
+    }
+
+    /// A pane's line's help in the sidebar.
+    static func help(_ pane: DetailPane) -> String? {
+        switch pane {
+        case .carried: "HELD_OBJECT and the objects that follow it or the player (OBJ_LINK); those in another room with its number"
+        case .otherSprites: "Robots and the world's own code: while shown, the room is drawn once more each tick to record them"
+        default: nil
+        }
     }
 }
 
@@ -74,30 +122,28 @@ private final class Scrolled {
     var geometry: ScrollGeometry?
 }
 
-/// A part of the world panel: a header that folds it, as the current room's
-/// disclosure groups do, with a summary and, while open, controls of its
-/// own; it stays at the top while its contents scroll by.
-private struct WorldSection<Content: View, Controls: View>: View {
-    let title: String
-    let summary: String
-    @Binding var isExpanded: Bool
+/// The pane shown: a header with its title, summary, while shown controls of
+/// its own and a button that closes the panel; it stays at the top while
+/// its contents scroll by.
+private struct DetailSection<Content: View, Controls: View>: View {
+    let pane: DetailPane
+    let model: ViewerModel
+    let world: World
     let content: () -> Content
     let controls: () -> Controls
 
-    init(_ title: String, summary: String, isExpanded: Binding<Bool>,
+    init(_ pane: DetailPane, model: ViewerModel, world: World,
          @ViewBuilder content: @escaping () -> Content, @ViewBuilder controls: @escaping () -> Controls) {
-        self.title = title
-        self.summary = summary
-        _isExpanded = isExpanded
+        self.pane = pane
+        self.model = model
+        self.world = world
         self.content = content
         self.controls = controls
     }
 
     var body: some View {
         Section {
-            if isExpanded {
-                content().padding(.bottom, 12)
-            }
+            content().padding(.vertical, 8)
         } header: {
             header
         }
@@ -105,35 +151,146 @@ private struct WorldSection<Content: View, Controls: View>: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Button {
-                isExpanded.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 12)
-                    Text(title).fontWeight(.semibold)
-                    Text(summary).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                }
-                .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Text(DetailPane.room.contains(pane) ? "Current Room" : "World").foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                Text(pane.title).fontWeight(.semibold)
+                Text(WorldPanel.summary(pane, model: model, world: world))
+                    .foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
-            .buttonStyle(.plain)
             Spacer(minLength: 0)
-            if isExpanded { controls() }
+            controls()
+            Button("Close", systemImage: "xmark") { model.showDetails = false }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Hide the details")
         }
         .frame(minHeight: 22)
         .padding(.horizontal)
         .padding(.vertical, 5)
         .background(.windowBackground)
-        .overlay(alignment: .top) { Divider() }
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
-private extension WorldSection where Controls == EmptyView {
-    init(_ title: String, summary: String, isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
-        self.init(title, summary: summary, isExpanded: isExpanded, content: content) { EmptyView() }
+private extension DetailSection where Controls == EmptyView {
+    init(_ pane: DetailPane, model: ViewerModel, world: World, @ViewBuilder content: @escaping () -> Content) {
+        self.init(pane, model: model, world: world, content: content) { EmptyView() }
+    }
+}
+
+// MARK: the current room
+
+/// The room's objects, as drawn; click one to select it.
+private struct RoomObjectsSection: View {
+    var model: ViewerModel
+    let world: World
+
+    var body: some View {
+        let contents = model.contents(world)
+        DetailSection(.roomObjects, model: model, world: world) {
+            LazyVGrid(columns: cells(260), alignment: .leading, spacing: 4) {
+                ForEach(contents.objects) { s in
+                    SpriteRow(world: contents.world, sprite: s, drawn: contents.recorded)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .selected(model.selection == s.id)
+                        .onTapGesture { model.selection = s.id }
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+}
+
+/// What the player carries, with their room where it is another; click one
+/// in this room to select it, in another to go there.
+private struct CarriedSection: View {
+    var model: ViewerModel
+    let world: World
+
+    var body: some View {
+        let contents = model.contents(world)
+        DetailSection(.carried, model: model, world: world) {
+            LazyVGrid(columns: cells(260), alignment: .leading, spacing: 4) {
+                ForEach(contents.carried) { s in
+                    let here = s.object?.room == contents.room
+                    SpriteRow(world: contents.world, sprite: s, drawn: here && contents.recorded,
+                              room: here ? nil : s.object?.room)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .selected(model.selection == s.id)
+                        .onTapGesture {
+                            if here { model.selection = s.id } else if let r = s.object?.room { model.show(room: r, item: s.id) }
+                        }
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+}
+
+/// The sprites drawn that are no object (robots, the world's own code):
+/// recorded while shown (`ViewerModel.showSprites`).
+private struct OtherSpritesSection: View {
+    var model: ViewerModel
+    let world: World
+
+    var body: some View {
+        let contents = model.contents(world)
+        DetailSection(.otherSprites, model: model, world: world) {
+            LazyVGrid(columns: cells(260), alignment: .leading, spacing: 4) {
+                ForEach(contents.others) { s in
+                    SpriteRow(world: contents.world, sprite: s, drawn: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .selected(model.selection == s.id)
+                        .onTapGesture { model.selection = s.id }
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+}
+
+/// The wires of the room's objects, hot or off; click one to select it.
+private struct RoomWiresSection: View {
+    var model: ViewerModel
+    let world: World
+
+    var body: some View {
+        let contents = model.contents(world)
+        DetailSection(.roomWires, model: model, world: world) {
+            LazyVGrid(columns: cells(320), alignment: .leading, spacing: 4) {
+                ForEach(contents.wires) { w in
+                    WireRow(wire: w)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .selected(model.selection == w.id)
+                        .onTapGesture { model.selection = w.id }
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+}
+
+/// The room's texts.
+private struct RoomTextsSection: View {
+    var model: ViewerModel
+    let world: World
+
+    var body: some View {
+        let live = model.contents(world).world
+        DetailSection(.roomTexts, model: model, world: world) {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(live.textsInRoom(model.selectedRoom).map(live.text)) { t in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(format: "#%02X at ($%02X,$%02X) style %d colour %d", t.id, t.x, t.y, t.style, t.color))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                        Text(t.string).font(.caption.monospaced())
+                    }
+                }
+            }
+            .padding(.horizontal)
+        }
     }
 }
 
@@ -168,14 +325,12 @@ private struct RoomsSection: View {
     /// The width the map lays its islands out in.
     let width: CGFloat
     let follow: WorldMapView.Follow
-    @AppStorage("worldShowRooms") private var isExpanded = true
     @AppStorage("roomsLayout") private var layout = RoomsLayout.grid
     /// Map tiles as a fraction of a full-size thumbnail.
     @AppStorage("mapZoom") private var zoom = 0.5
 
     var body: some View {
-        let used = (0 ..< World.roomCount).count { world.isRoomUsed($0) && world.codeRooms[$0] == nil }
-        WorldSection("Rooms", summary: "\(used) used", isExpanded: $isExpanded) {
+        DetailSection(.rooms, model: model, world: world) {
             Group {
                 if !model.thumbnailsReady {
                     loading("Drawing the rooms…")
@@ -271,11 +426,10 @@ private struct WallType: Identifiable {
 private struct WallTypesSection: View {
     var model: ViewerModel
     let world: World
-    @AppStorage("worldShowWallTypes") private var isExpanded = false
 
     var body: some View {
         let types = WallType.all(in: world)
-        WorldSection("Wall types", summary: "\(types.count)", isExpanded: $isExpanded) {
+        DetailSection(.wallTypes, model: model, world: world) {
             LazyVGrid(columns: cells(110), alignment: .leading, spacing: 8) {
                 ForEach(types) { type in
                     let rooms = type.rooms
@@ -372,12 +526,11 @@ struct TileSwatch: View {
 private struct SpritesSection: View {
     var model: ViewerModel
     let world: World
-    @AppStorage("worldShowSprites") private var isExpanded = false
 
     var body: some View {
         let colours = Dictionary(placedObjects(world).map { ($0.sprite, $0.color) }) { first, _ in first }
         let users = Dictionary(grouping: placedObjects(model.contents(world).world), by: \.sprite)
-        WorldSection("Sprites", summary: "64 · \(users.count) shown by objects", isExpanded: $isExpanded) {
+        DetailSection(.sprites, model: model, world: world) {
             LazyVGrid(columns: cells(44), alignment: .leading, spacing: 8) {
                 ForEach(0 ..< 64, id: \.self) { n in
                     let objects = users[n] ?? []
@@ -417,6 +570,11 @@ private struct SpritesSection: View {
     }
 }
 
+/// The world's texts, by room (not $3F, nowhere).
+private func allTexts(_ world: World) -> [RoomText] {
+    (0 ..< World.roomCount).filter { $0 != World.nowhere }.flatMap(world.textsInRoom).map(world.text)
+}
+
 /// The objects in a room (not $3F, nowhere), by number.
 private func placedObjects(_ world: World) -> [GameObject] {
     (0 ..< World.objectCount).map(world.object).filter { $0.room != World.nowhere }
@@ -430,13 +588,12 @@ private func placedObjects(_ world: World) -> [GameObject] {
 private struct SoundsSection: View {
     var model: ViewerModel
     let world: World
-    @AppStorage("worldShowSounds") private var isExpanded = false
     /// Each sound's length in seconds (nil: it could not be played), for `world`.
     @State private var lengths: (world: World.ID, seconds: [Double?])?
 
     var body: some View {
         let sounds = world.sounds
-        WorldSection("Sounds", summary: sounds.map { "\($0.count)" } ?? "no sound table found", isExpanded: $isExpanded) {
+        DetailSection(.sounds, model: model, world: world) {
             LazyVGrid(columns: cells(280), alignment: .leading, spacing: 4) {
                 ForEach(Array((sounds ?? []).enumerated()), id: \.offset) { n, sound in
                     HStack(spacing: 8) {
@@ -483,12 +640,11 @@ private struct SoundsSection: View {
 private struct TextsSection: View {
     var model: ViewerModel
     let world: World
-    @AppStorage("worldShowTexts") private var isExpanded = false
 
     var body: some View {
         let live = model.contents(world).world
-        let texts = (0 ..< World.roomCount).filter { $0 != World.nowhere }.flatMap(live.textsInRoom).map(live.text)
-        WorldSection("Texts", summary: "\(texts.count)", isExpanded: $isExpanded) {
+        let texts = allTexts(live)
+        DetailSection(.texts, model: model, world: world) {
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(texts) { t in
                     VStack(alignment: .leading, spacing: 2) {
@@ -514,14 +670,12 @@ private struct TextsSection: View {
 private struct ObjectsSection: View {
     var model: ViewerModel
     let world: World
-    @AppStorage("worldShowObjects") private var isExpanded = false
 
     var body: some View {
         let live = model.contents(world).world
         let objects = placedObjects(live)
         let held = Int(live.mem[\.heldObject])
-        WorldSection("Objects", summary: "\(objects.count) in rooms · \(World.objectCount - objects.count) nowhere",
-                     isExpanded: $isExpanded) {
+        DetailSection(.objects, model: model, world: world) {
             LazyVGrid(columns: cells(180), alignment: .leading, spacing: 4) {
                 ForEach(objects) { o in
                     ObjectCell(world: live, object: o, note: o.id == held ? "held" : nil)
@@ -571,13 +725,11 @@ private struct ObjectCell: View {
 private struct RobotsSection: View {
     var model: ViewerModel
     let world: World
-    @AppStorage("worldShowRobots") private var isExpanded = false
 
     var body: some View {
         let live = model.contents(world).world
         let robots = Array(live.robots)
-        WorldSection("Robots", summary: "\(robots.count { live.object(Int($0.body)).room != World.nowhere }) in rooms",
-                     isExpanded: $isExpanded) {
+        DetailSection(.robots, model: model, world: world) {
             LazyVGrid(columns: cells(260), alignment: .leading, spacing: 4) {
                 ForEach(robots, id: \.self) { robot in
                     let body = live.object(Int(robot.body)), interior = Int(robot.interiorRoom)
@@ -605,12 +757,11 @@ private struct RobotsSection: View {
 private struct WiresSection: View {
     var model: ViewerModel
     let world: World
-    @AppStorage("worldShowWires") private var isExpanded = false
 
     var body: some View {
         let live = model.contents(world).world
         let wires = placedObjects(live).compactMap { o in live.wire(o.id).map { (object: o, wire: $0) } }
-        WorldSection("Wires", summary: "\(wires.count) · \(wires.count { $0.wire.hot }) hot", isExpanded: $isExpanded) {
+        DetailSection(.wires, model: model, world: world) {
             LazyVGrid(columns: cells(200), alignment: .leading, spacing: 4) {
                 ForEach(wires, id: \.object.id) { o, w in
                     HStack(spacing: 6) {
