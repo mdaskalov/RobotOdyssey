@@ -56,7 +56,7 @@ struct RoomCanvas: View {
                         .resizable()
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
-                // The room's layers 3 and 4, or the loader's (its texts).
+                // The room's texts and sprites' layer, or the loader's texts.
                 let natives = model.liveNatives(world: world, room: model.selectedRoom)
                 if !natives.isEmpty {
                     NativeLayer(natives: natives, style: model.mode, size: geo.size)

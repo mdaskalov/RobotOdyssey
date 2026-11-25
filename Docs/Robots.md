@@ -18,10 +18,11 @@ they do **not** reset the rainbow step ($8E9B) before drawing robot 0.
 v1.0 differs from v1.1 only in `JSR $9CC3 / RTS` → `JMP $9CC3` at the end of
 the interior code (one byte, everything after it moves).
 
-Native port: `RobotOdyssey/Natives/RobotDrawing.swift`, the same code for
-all three builds; their addresses are in `GameSymbols` (Symbols.md), and the
-port replaces the 6502 code only where the code's MD5 is the build's and
-version's.
+Natives: DRAW_ROBOTS and DRAW_ROBOT_INTERIOR of the three builds
+(`Native.all`, Natives.swift); their addresses are in `GameSymbols`
+(Symbols.md). Their original code draws the robots on the canvas's layer 2, the sprites' layer
+(Frontends.md "The native layer"), only where the code's MD5 is the build's
+and version's. (A Swift port, `RobotDrawing`, drew them until 2026‑11‑25.)
 
 ## Robots
 
@@ -124,13 +125,13 @@ When the current room is robot *i*'s interior:
 
 All draw on the page the line tables point to ($9839 low bytes, ($16) high
 bytes, set by FLIP_PAGE) and none clips at the right edge of a line. The
-native versions (`RobotDrawing+Graphics.swift`) leave every one of these temporaries
-too, and the robot code keeps the 6502's carry where it reaches memory
-(`ADC` pairs without `CLC`, the `ROL` in $D6AB).
+Swift port of 2026‑11 left every one of these temporaries too, and kept
+the 6502's carry where it reaches memory (`ADC` pairs without `CLC`, the
+`ROL` in $D6AB).
 
 ## Verification
 
-> **Branch `layers` (2026‑11‑23/24):** the robots are drawn by the original code; the port (`RobotDrawing`) is back as a traced native that draws them on the native page (Frontends.md), checked by `Data/robot_check.sh`. `native_check` is removed; what follows describes it as main has it.
+> **Since 2026‑11‑25:** the robots are drawn by the original code, on the sprites' layer (Frontends.md); the port (`RobotDrawing`) and its `Data/robot_check.sh` are gone, as `native_check` before them. What follows describes `native_check` as it was.
 
 `Data/native_check.sh` (see Data/README.md) compares the native routines with
 the original code:

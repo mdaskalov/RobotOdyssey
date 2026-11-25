@@ -2,32 +2,40 @@ import Apple2Kit
 import Foundation
 import MOS6502
 
-/// A native routine: an engine routine whose drawing the Mac draws on the
-/// canvas's layers (`PageLayers`), each with a switch
-/// (`Apple2Machine.switchedOff`, by `name`).  It is an Apple2Kit traced
-/// native (`Apple2Machine.addNative`, `NativeFlags.ignoresGraphics`): where
-/// the 6502 code reaches its entry, `draw` draws what it draws from its
-/// parameters (a text on layer 3; a sprite or the robots on the native
-/// page, layer 4, as the code draws on the page), then its original code
-/// runs, memory, registers and cycles all the original's, its writes to the
-/// pages kept out of the shadow.  Switched off, the code runs as ever and
-/// draws on the shadow: the Apple's pixels.  The natives the code of one
-/// calls (DRAW_BIG_TEXT's letters are DRAW_SPRITE's, the robots' sprites)
-/// run as its code.
+/// A native routine: an engine routine called (JSR) where the Mac draws on
+/// the canvas's layers (`PageLayers`), each with a switch
+/// (`Apple2Machine.switchedOff`, by `name`).  It is an Apple2Kit native
+/// (`Apple2Machine.addNative`): its original code always runs, memory,
+/// registers and cycles the original's, and draws on a layer of the page
+/// or nowhere (`NativeCall.run(into:)`).
+///
+/// * A text (`.text`): `draw` puts it among the texts from the parameters
+///   at the entry (the Mac draws it in its font); the code draws its pixels
+///   on the hidden texts' layer (`PageLayers`).
+/// * The sprites and the robots (`.layer`): the code draws them on the
+///   page, its bytes the sprites' layer's.
+///
+/// The natives the code of one calls (big text's letters are
+/// DRAW_SPRITE's, the robots' sprites) draw where it draws.  DRAW_TEXT is
+/// the texts' only native, big text too: it reaches DRAW_BIG_TEXT by a JMP
+/// ($A2F6, A its only change), which no native sees.  So does
+/// DRAW_SPRITE_COLOUR ($9CC3) DRAW_SPRITE (the objects', the robots', the
+/// levels' own sprites): both are natives (big text JSRs DRAW_SPRITE).  Switched off,
+/// the code runs as ever and draws on the page: the Apple's pixels.
 nonisolated struct Native {
+    /// What the native does with the drawing.
+    enum Drawing {
+        /// Puts a text among `page`'s from the machine at the entry.
+        case text((_ cpu: CPU6502, _ layers: PageLayers, _ page: Int) -> Void)
+        /// The code draws on the sprites' layer.
+        case layer
+    }
+
     /// The routine's .sym name: the native's, and its switch's.
     let name: String
     /// The routine in the engine's map: where it starts, and its code.
     let routine: Routine
-    /// The routines whose code its `draw` reproduces besides its own (the
-    /// robots': the drawing routines they call): it is left out where one
-    /// differs.
-    var uses: [Routine] = []
-    /// Draws what it draws, from the machine at its entry, on the layers of
-    /// `page` (0 or 1, the page the engine draws on); false: nothing drawn
-    /// (off the screen; DRAW_TEXT's big text, which DRAW_BIG_TEXT draws):
-    /// the code runs as ever.
-    let draw: (_ cpu: CPU6502, _ layers: PageLayers, _ page: Int) -> Bool
+    let drawing: Drawing
 
     /// Where the routine starts.
     var entry: UInt16 { UInt16(routine.address) }
@@ -39,21 +47,17 @@ nonisolated struct Native {
 
     /// Engine main's natives: the same in every world and version.
     private static let main: [Native] = {
-        func native(_ routine: RoutineSymbol, _ draw: @escaping (CPU6502, PageLayers, Int) -> Bool) -> Native {
-            Native(name: GameSymbols.name(of: routine), routine: GameSymbols.common[keyPath: routine], draw: draw)
-        }
-        func text(_ cpu: CPU6502, _ layers: PageLayers, _ page: Int) -> Bool {
-            layers.add(DrawnText(cpu.mem), page: page)
-            return true
+        func native(_ routine: RoutineSymbol, _ drawing: Drawing) -> Native {
+            Native(name: GameSymbols.name(of: routine), routine: GameSymbols.common[keyPath: routine], drawing: drawing)
         }
         return [
-            native(\.drawText) { cpu, layers, page in cpu.mem[\.currentTextStyle] != 2 && text(cpu, layers, page) },
-            native(\.drawBigText, text),
-            native(\.drawSprite) { cpu, layers, page in layers.drawSprite(cpu.mem, page: page) },
+            native(\.drawText, .text { cpu, layers, page in layers.add(DrawnText(cpu.mem), page: page) }),
+            native(\.drawSpriteColour, .layer),
+            native(\.drawSprite, .layer),
         ]
     }()
 
-    /// The robot drawing's natives (`RobotDrawing`) of each engine and version, by its map.
+    /// The robot drawing's natives of each engine and version, by its map.
     private static let robots: [Variant: [Native]] = Dictionary(uniqueKeysWithValues: Variant.all.map { variant in
         switch variant.symbols {
         case let map as LevelsSymbols: (variant, robotNatives(map))
@@ -63,21 +67,9 @@ nonisolated struct Native {
         }
     })
 
-    /// DRAW_ROBOTS and DRAW_ROBOT_INTERIOR by `map`: the port draws on the native RAM.
+    /// DRAW_ROBOTS and DRAW_ROBOT_INTERIOR by `map`: their code draws on the sprites' layer.
     private static func robotNatives<Map: EngineSymbols>(_ map: Map) -> [Native] {
-        let graphics: [KeyPath<GameSymbols, Routine>] = [\.drawSpriteColour, \.drawSprite, \.plot, \.horizontalLine,
-                                                         \.verticalLine, \.clampX, \.clampY, \.drawBox]
-        let uses = graphics.map { GameSymbols.common[keyPath: $0] }
-        func native(_ routine: KeyPath<Map, Routine>, _ draw: @escaping (RobotDrawing<Map>) -> Void) -> Native {
-            Native(name: map.name(of: routine), routine: map[keyPath: routine], uses: uses) { cpu, layers, _ in
-                RobotDrawing.draw(cpu.mem, on: layers, map, draw)
-                return true
-            }
-        }
-        return [
-            native(\.drawRobots) { $0.drawRobots() },
-            native(\.drawRobotInterior) { $0.drawRobotInterior() },
-        ]
+        [\Map.drawRobots, \.drawRobotInterior].map { Native(name: map.name(of: $0), routine: map[keyPath: $0], drawing: .layer) }
     }
 }
 
@@ -85,8 +77,8 @@ nonisolated struct Native {
 /// (before any of the code runs; the worlds' start-up code changes no engine
 /// code): which natives may draw for their routines, and which routines
 /// differ from the version's code (a modified or damaged disk), whose
-/// natives are left out (the code runs as ever).  DRAW_TEXT and
-/// DRAW_BIG_TEXT change their own code and have no fingerprint.
+/// natives are left out (the code runs as ever).  DRAW_TEXT changes its
+/// own code and has no fingerprint.
 nonisolated struct CodeCheck {
     let variant: Variant
     /// The natives whose routines have their fingerprints.
@@ -98,7 +90,7 @@ nonisolated struct CodeCheck {
     init(_ mem: [UInt8], _ variant: Variant) {
         self.variant = variant
         let all = Native.all(variant)
-        func differs(_ n: Native) -> Bool { ([n.routine] + n.uses).contains { $0.matches(mem) == false } }
+        func differs(_ n: Native) -> Bool { n.routine.matches(mem) == false }
         natives = all.filter { !differs($0) }
         differing = all.filter(differs).map(\.name).sorted()
     }

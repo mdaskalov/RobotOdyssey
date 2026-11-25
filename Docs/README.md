@@ -70,22 +70,19 @@ faithful Swift version.
   drawing (DRAW_PICTURE, XOR_BLOCK) runs as natives too, so the intro's
   tunes don't wait for its pictures (Loader.md), and the loader's texts
   (CHAR_OUT) are on the native layer (since 2026‑11‑20).
-* **Branch `layers` (2026‑11‑23):** every engine routine runs as the
-  original 6502 code, memory, registers and cycles the original's: the
-  game runs at the Apple's pace. Apple2Kit keeps a shadow of the hi‑res
-  pages that the 6502 code's writes reach too, and traced natives: the
-  routine's code runs, then the native draws (Frontends.md "The native
-  layer"). The only engine natives are DRAW_TEXT, DRAW_BIG_TEXT and
-  DRAW_SPRITE; the Swift ports of movement, input, the robot drawing,
-  PLAY_SOUNDS and the plots and lines are removed, with `native_check` and
-  `layer_check`. The loader's natives stay.
-* **The native layer** (Frontends.md): each page in four layers – the page
-  as the game drew it, its shadow (the page without the natives' drawings,
-  the Apple's pixels), the natives' texts drawn by the Mac at its
+* **Since 2026‑11‑23:** every engine routine runs as the original 6502
+  code, memory, registers and cycles the original's: the game runs at the
+  Apple's pace. The Swift ports of movement, input, the robot drawing,
+  PLAY_SOUNDS and the plots and lines are removed, with `native_check`,
+  `layer_check` and (2026‑11‑25) `robot_check`. The loader's natives stay.
+* **The native layer** (Frontends.md, 2026‑11‑25): Apple2Kit's natives run
+  where a JSR calls a routine and say where its code draws. Each page in
+  three layers – the page in memory (the Apple's pixels without the
+  natives' drawings), the natives' texts drawn by the Mac at its
   resolution in a modern monospaced font (SF Mono Medium) at the Apple's
-  letter size, and over them the native page: the sprites and robots as
-  their natives draw them on a RAM of their own (2026‑11‑24), shown as the
-  Apple shows them in the display mode, black transparent. Each has its switch in *Native routines*, marked; off, the Apple's
+  letter size, and over them the sprites and robots as their original
+  code draws them, on a layer of their own, shown as the Apple shows them
+  in the display mode, the bytes it wrote opaque. Each has its switch in *Native routines*, marked; off, the Apple's
   pixels.
 * **Sound** (Sound.md): PLAY_SOUNDS runs as the original 6502 code (on
   main a native until 2026‑11‑23), its clicks recorded to the cycle; the

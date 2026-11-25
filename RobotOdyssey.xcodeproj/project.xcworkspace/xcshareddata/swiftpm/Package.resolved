@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mdaskalov/Apple2Kit.git",
       "state" : {
-        "revision" : "393aba239966beb6ac381f1e2a112e5288e4119f",
-        "version" : "1.10.0"
+        "revision" : "e8eeba40a859838388e2bc31fb9593b68f2f620d",
+        "version" : "1.11.0"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mdaskalov/MOS6502.git",
       "state" : {
-        "revision" : "5bb9019114e78eee13a6a5298bf08a1a3ff22302",
-        "version" : "1.2.0"
+        "revision" : "e5726a7a77edc36b1ca911c3676a48ac91e7f4e5",
+        "version" : "1.3.0"
       }
     }
   ],

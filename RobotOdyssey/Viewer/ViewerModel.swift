@@ -229,8 +229,8 @@ final class ViewerModel {
     private(set) var session = 0
     @ObservationIgnored private var followingLoader = false
     /// The loader's screen while it runs (menu, saving...), in place of the
-    /// room: the image (layer 2, the shadow of the page) and layer 3 over it
-    /// (its texts, CHAR_OUT's letters), as `liveFrame`.
+    /// room: the image (the page) and the texts over it (CHAR_OUT's
+    /// letters), as `liveFrame`.
     private(set) var loaderFrame: (image: CGImage, natives: NativeDrawing)?
     var loaderImage: CGImage? { loaderFrame?.image }
     /// The disk in the drive (`DiskDrive`).
@@ -239,7 +239,7 @@ final class ViewerModel {
     /// The canvas shows the loader's screen.
     var inLoader: Bool { loaderImage != nil }
     /// What the running loop shows of the selected room: the canvas's image
-    /// (layer 2, the shadow of the page), layers 3 and 4 drawn over it (the
+    /// (the page), the texts and the sprites' layer drawn over it (the
     /// natives' texts, their sprites and robots), and with that the page as
     /// the game drew it for the thumbnail.
     private(set) var liveFrame: (world: World.ID, room: Int, image: CGImage, natives: NativeDrawing,
@@ -290,7 +290,7 @@ final class ViewerModel {
     @ObservationIgnored private var carried: (world: World.ID, tick: Int, objects: [GameObject])?
     /// Source of `liveFrame`: room, display mode, on screen or preview, the
     /// native layers; and the page and layers 3 and 4 shown.
-    @ObservationIgnored private var liveSource: (key: String, bytes: [UInt8], texts: [DrawnText], natives: NativePage?)?
+    @ObservationIgnored private var liveSource: (key: String, screen: HiresScreen, texts: [DrawnText])?
     /// The live frame's thumbnail, the page as the game drew it: of which page, in which mode.
     @ObservationIgnored private var pageThumbnail: (mode: Screen.Style, bytes: [UInt8], image: CGImage?)?
     /// Source of `liveContents`: room and the draw on screen, or the preview.
@@ -1015,10 +1015,8 @@ final class ViewerModel {
             let frame = loop.shownFrame()
             let key = "loader#\(mode.rawValue)"
             guard !isLiveSource(key, frame) else { return }
-            liveSource = (key, frame.shadow.bytes, frame.texts, frame.natives)
-            if let image = Screen.image(frame.shadow, style: mode) {
-                loaderFrame = (image, NativeDrawing(frame, style: mode))
-            }
+            liveSource = (key, frame.screen, frame.texts)
+            if let (image, natives) = images(frame) { loaderFrame = (image, natives) }
             return
         }
         if loaderFrame != nil { loaderFrame = nil }
@@ -1051,17 +1049,27 @@ final class ViewerModel {
                 return
             }
         }
-        liveSource = (key, frame.shadow.bytes, frame.texts, frame.natives)
-        // Layer 2 as the image; with layers 3 and 4, the thumbnail is the page as the game drew it.
-        if let image = Screen.image(frame.shadow, style: mode) {
-            liveFrame = (world.id, room, image, NativeDrawing(frame, style: mode), frame.hasNatives ? thumbnail(frame.page) : nil)
+        liveSource = (key, frame.screen, frame.texts)
+        // The page as the image, the texts and the sprites' layer over it; the
+        // thumbnail the page in memory (the Apple's text pixels, `PageLayers`).
+        if let (image, natives) = images(frame) {
+            liveFrame = (world.id, room, image, natives, frame.hasNatives ? thumbnail(frame.screen) : nil)
         }
     }
 
     /// `frame` under `key` is what `liveSource` says is shown.
     private func isLiveSource(_ key: String, _ frame: PageFrame) -> Bool {
         guard let source = liveSource else { return false }
-        return source.key == key && source.bytes == frame.shadow.bytes && source.texts == frame.texts && source.natives == frame.natives
+        return source.key == key && source.texts == frame.texts && source.screen == frame.screen
+    }
+
+    /// `frame` as the canvas shows it (`PageLayers.shown`): the page with
+    /// the layers under the texts as the image, and over it the texts and
+    /// the sprites' layer.
+    private func images(_ frame: PageFrame) -> (CGImage, NativeDrawing)? {
+        let images = Screen.images(frame.screen, groups: PageLayers.shown, style: mode)
+        guard let page = images[0]?.image else { return nil }
+        return (page, NativeDrawing(texts: frame.texts, page: images[1]))
     }
 
     /// The thumbnail of `screen`, made again only when it changed.

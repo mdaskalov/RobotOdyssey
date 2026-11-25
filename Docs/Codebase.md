@@ -45,24 +45,24 @@ gets mapped).
 |---|---|
 | `Machine` | `Machine` (an `Apple2Machine` + natives, hooks, `PageLayers`, the drive), `DrawPhase` (finds a world's draw phase), `DrawnSprite`, `GameScreen` (a world after its start‑up code: draws rooms, makes loops) |
 | `GameLoop` | the main loop tick by tick, paced by cycles; the watched room, previews, the loader's hand‑over |
-| `PageLayers` | the canvas's four layers of each page: page, shadow, texts (3), native page (4); the native RAM; `PageFrame`, `NativePage` |
-| `DrawnText` | a text DRAW_TEXT / DRAW_BIG_TEXT / CHAR_OUT drew, laid out as the code lays it out (layer 3) |
+| `PageLayers` | the canvas's layers of each page: the page (layer 0), the texts, the sprites' layer (1, Apple2Kit's byte layers); `PageFrame` (the page with its bytes' layers, the texts), `NativePage` |
+| `DrawnText` | a text DRAW_TEXT / DRAW_BIG_TEXT / CHAR_OUT drew, laid out as the code lays it out (the texts) |
 | `Loader`, `DiskDrive` | the loader as 6502 code with natives for the boot ROM, RWTS and the copy checks; the drive and its disks |
 | `AppleMouse` | the mouse card as the game uses it |
 | `SoundPreview`, `SpeakerRenderer` | a sound of a world's table played alone by PLAY_SOUNDS; its clicks as samples |
 | `RAM` | symbol shorthands on Apple2Kit's `RAM` and on `[UInt8]` |
 
-**Natives/** – Swift that runs where the 6502 code reaches a routine
-(Frontends.md). All are traced natives: the original code still runs.
+**Natives/** – Apple2Kit natives, run where a JSR calls a routine
+(Frontends.md): the engine's run the original code, drawing on a layer;
+the menu's draw in Swift in place of theirs.
 
 | File | Routines |
 |---|---|
 | `Natives` | `Native` (the list per variant), `CodeCheck` (which natives a world's code allows) |
-| `RobotDrawing`, `RobotDrawing+Graphics` | DRAW_ROBOTS, DRAW_ROBOT_INTERIOR with the sprite, plot and line routines, on the native RAM |
-| `LoaderText` | CHAR_OUT's letters on layer 3 |
+| `LoaderText` | CHAR_OUT's letters among the texts |
 | `MenuDrawing` | the menu's DRAW_PICTURE and XOR_BLOCK |
 
-DRAW_TEXT, DRAW_BIG_TEXT and DRAW_SPRITE are declared in `Natives`; their
+DRAW_TEXT (big text too) and DRAW_SPRITE are declared in `Natives`; their
 drawing is `DrawnText` and `PageLayers.drawSprite`.
 
 **Viewer/** – SwiftUI. `ViewerModel` (state: disks, worlds, the loop, the
@@ -84,17 +84,17 @@ disk images ─ WorldBuilder ─▶ World (memory, bank 1, CodeCheck)
    the draw phase        DRAW_ROOM_TILES/TEXTS/        GameLoop: ticks;
    (all its code)        OBJECTS only                  shownFrame / previewFrame
           │                      │                        │
-   thumbnails (prepareRooms),   code rooms, a draw     PageFrame: page, shadow,
-   the canvas when no loop      phase that fails       texts, native page
+   thumbnails (prepareRooms),   code rooms, a draw     PageFrame: page, texts,
+   the canvas when no loop      phase that fails       bytes' layers
           └──────────────────────┴───────────┬────────────┘
                                        ViewerModel
                                  RoomCanvas (+ NativeLayer), RoomCell
 ```
 
-Everything drawn is drawn by the game's own 6502 code. The only Swift that
-puts pixels on a page is the natives' (layers 3 and 4, and the robots on the
-native RAM) and `TileSwatch`, which fills a screen with a colour's four
-pattern bytes for the wall‑type swatches.
+Everything drawn is drawn by the game's own 6502 code (on the page, or on
+a layer where a native says so). The only Swift that puts pixels on a page
+is the texts', the menu's natives and `TileSwatch`, which fills a
+screen with a colour's four pattern bytes for the wall‑type swatches.
 
 ## Cleaned up (2026‑11‑24)
 
@@ -126,15 +126,9 @@ pattern bytes for the wall‑type swatches.
   the running game and the mouse. Its sections could become extensions in
   files of their own (`ViewerModel+Images`, `+Game`, `+Mouse`); the stored
   properties stay in the class.
-* **Two DRAW_SPRITE ports**: `PageLayers.drawSprite` (the native for
-  DRAW_SPRITE) and `RobotDrawing.drawSprite` (inside the robots' port, with
-  all the original's temporaries). They could be one, but the robots' port
-  runs on the native RAM, which `withRAM` refreshes with 48K of main memory
-  per call: fine twice a tick, too much for every sprite. Keep both unless
-  the native RAM refreshes only what the routine reads.
 * **Engine.md "The hybrid engine"** still describes main's natives (the
   ports of input, motion and sound, `Engine.elapsed`) below the branch's
-  table; once `layers` is merged, rewrite it for the traced natives.
+  table; rewrite it for the natives that draw on layers.
 * `Data/ro_render.py` and `ro_verify.py` (the Python renderer and its check
   against the engine) stay as research tools; nothing in the app depends on
   them.

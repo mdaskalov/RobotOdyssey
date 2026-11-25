@@ -62,15 +62,17 @@ enum TextFont: String, CaseIterable, Identifiable {
     private static var metrics: [TextFont: (cap: CGFloat, advance: CGFloat, drop: CGFloat)] = [:]
 }
 
-/// What the canvas draws of a page's layers 3 and 4 (`PageLayers`): the
-/// natives' texts, and their page (the sprites and the robots) as an image
-/// made once per frame, as the Apple shows it in the screen's style: colour
+/// What the canvas draws over the page (`PageLayers`): the natives' texts,
+/// and the sprites' layer (the sprites and the robots) as an image made
+/// once per frame, as the Apple shows it in the screen's style: colour
 /// fringes, gaps and the half-pixel shift as the Apple's (green on the
-/// monochrome screen), every black dot transparent (Apple2Kit's
-/// `Screen.overlay`).
+/// monochrome screen), only the dots the code drew there (cleared or set, black
+/// too; not those it passed through as they were), in
+/// colours as on the one page with the layers under it (Apple2Kit's
+/// `Screen.images`).
 struct NativeDrawing: Equatable {
     let texts: [DrawnText]
-    /// Layer 4's lines with anything on them, as an image, and which lines they are.
+    /// The sprites' layer's lines with anything on them, as an image, and which lines they are.
     let page: (image: CGImage, lines: Range<Int>)?
 
     static let empty = NativeDrawing(texts: [], page: nil)
@@ -82,19 +84,13 @@ struct NativeDrawing: Equatable {
         self.page = page
     }
 
-    /// `frame`'s layers 3 and 4 as the canvas shows them in `style`.
-    init(_ frame: PageFrame, style: Screen.Style) {
-        texts = frame.texts
-        page = frame.natives.flatMap { n in Screen.overlay(n.screen, lines: n.lines, style: style).map { ($0, n.lines) } }
-    }
-
     static func == (a: NativeDrawing, b: NativeDrawing) -> Bool {
         a.texts == b.texts && a.page?.image === b.page?.image && a.page?.lines == b.page?.lines
     }
 }
 
-/// Layers 3 and 4 of a page (`NativeDrawing`), drawn by the Mac over layer 2
-/// (the shadow of the page: the Apple's pixels without the natives'
+/// The texts and the sprites' layer of a page (`NativeDrawing`), drawn by
+/// the Mac over the page (the Apple's pixels without the natives'
 /// drawings), in the engine's coordinates scaled to the canvas:
 ///
 /// * **Texts** (DRAW_TEXT, DRAW_BIG_TEXT; the loader's CHAR_OUT) in a modern
@@ -107,13 +103,14 @@ struct NativeDrawing: Equatable {
 ///   cells (the font's ─ widened), an accent another text draws over a
 ///   letter in the accented letter.  The arrows and shafts come from SF Mono
 ///   (`TextFont.arrows`), ← and → lowered onto their shafts' line.
-/// * Over them the **native page**: the sprites (DRAW_SPRITE) and the
-///   robots (DRAW_ROBOTS, DRAW_ROBOT_INTERIOR) as the natives drew them on
-///   the native RAM, black transparent.
+/// * Over them the **sprites' layer**: the sprites (DRAW_SPRITE) and the
+///   robots (DRAW_ROBOTS, DRAW_ROBOT_INTERIOR) as their code drew them on
+///   it, the dots it cleared or set opaque (black too), the rest transparent:
+///   the dots its masks passed through (`Apple2Machine.passedDots`) too.
 ///
 /// The texts are a view of their own (`TextLayer`), redrawn only when they
-/// change; the native page, which changes tick by tick, is an image the
-/// GPU scales, as layer 2's: not drawn into a Canvas the size of the window
+/// change; the sprites' layer, which changes tick by tick, is an image the
+/// GPU scales, as the page's: not drawn into a Canvas the size of the window
 /// (a CPU bitmap, all of it drawn again with every new page).
 struct NativeLayer: View {
     /// The texts' font.
@@ -145,7 +142,7 @@ struct NativeLayer: View {
     }
 }
 
-/// `NativeLayer`'s texts (layer 3), equatable on them and the style: the
+/// `NativeLayer`'s texts, equatable on them and the style: the
 /// Canvas draws again only when they change.
 private struct TextLayer: View, Equatable {
     let texts: [DrawnText]

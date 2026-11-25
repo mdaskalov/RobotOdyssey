@@ -6,12 +6,12 @@ import MOS6502
 /// prompts and directories are CHAR_OUT's letters ($4F06, boot stage 2), one
 /// a call, each overwriting its 7 × 8 cell.  CHAR_OUT is a traced native
 /// that ignores graphics while the loader runs (`Machine.followLayers`): its
-/// code draws the letter into the page, and the letter goes on layer 3, in
+/// code draws the letter into the page, and the letter goes among the texts, in
 /// the canvas's font, its cell cleared on the shadow.  Its letters own their
 /// cells (`PageLayers.textsOwnCells`): one written over is gone, as on the
 /// Apple.  Spaces, controls, inverse and the input's cursor (a block) stay
 /// the Apple's pixels, and so does every letter with CHAR_OUT switched off.
-/// CLEAR_SCREEN empties page 1's layer 3.  Only where CHAR_OUT's code is the
+/// CLEAR_SCREEN empties page 1's texts.  Only where CHAR_OUT's code is the
 /// loader's (its fingerprint: the same in every v1.0 and v1.1 dump).
 nonisolated extension Loader {
     /// CHAR_OUT's name: its switch.

@@ -12,6 +12,7 @@ struct ContentView: View {
     @AppStorage("sidebarWidth") private var sidebarWidth = 300.0
     /// View ▸ Zoom sizes the window.
     @State private var sizer = WindowSizer()
+    @State private var colours = DisplayColours()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -35,7 +36,10 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(.default, value: model.showSidebar)
-        .background(WindowReader { sizer.attach($0, model: model) })
+        .background(WindowReader { window in
+            sizer.attach(window, model: model)
+            colours.attach(window)
+        })
         .onChange(of: model.windowSizings) { sizer.choose(model) }
         .navigationTitle(model.selectedWorld?.name ?? "Robot Odyssey")
         .toolbar { toolbar }

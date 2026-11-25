@@ -82,25 +82,28 @@ for the name input's cursor (CHAR_BLOCK); controls clear, move back, beep.
 
 While the loader runs (from a world's exit until it starts the next world)
 the machine keeps the pages' layers for it (`Machine.keepLoaderLayers`,
-Frontends.md "The native layer"): CHAR_OUT is a traced native that ignores
-graphics, like the engine's DRAW_TEXT (`Machine.followLayers`,
-Natives/LoaderText.swift): where it starts, the letter it is about to draw
-($A1‑$FF, normal, not a block) is read, placed where CHAR_PRINT places it
-(`Loader.charOutLetter`); its code draws it into the page (not the shadow)
-and the letter goes on layer 3, which the canvas draws in SF Mono Medium.
-Spaces, inverse letters, the cursor and the controls stay the Apple's
-pixels. The letters own their cells (`PageLayers.textsOwnCells`): a letter
-clears its cell on the shadow and takes the place of the letter in it, and
+Frontends.md "The native layer"): CHAR_OUT is an Apple2Kit native, run where
+a JSR calls it (`Machine.followLayers`, Natives/LoaderText.swift): the
+letter it is about to draw ($A1‑$FF, normal, not a block) is read, placed
+where CHAR_PRINT places it (`Loader.charOutLetter`); its code draws the cell
+on the page as ever, and the letter goes among the texts, which the canvas draws
+in SF Mono Medium. Spaces, inverse letters, the cursor and the controls stay
+the Apple's pixels. The letters own their cells (`PageLayers.textsOwnCells`):
+a letter's cell is then black on the page, its bytes as the code drew them
+kept with the layers, and the letter takes the place of the letter in it;
 anything the code writes into its cell later (a space over it, the cursor,
-backspace's clear, a picture; Apple2Kit's `onShadowWrite`) takes it off
-layer 3, the cell on the shadow as memory has it: the Apple's pixels. CLEAR_SCREEN ($4824)
-empties page 1's layer 3. CHAR_OUT has a switch under *Loader*, marked as
-drawing on the native layer; off, its letters are the Apple's pixels from
-the next one on. Followed only where its code is the loader's (fingerprint
-$4F06‑$4F08, $4F0C‑$50DF, the same in every v1.0 and v1.1 dump; v2.0's
-differs). `loader_check`'s *texts* checks the save's prompts: each letter's
-cell holds its glyph, the shadow is the page but for the letters'
-cells, no glyph is left as the Apple's pixels, none with the switch off.
+backspace's clear, a picture; Apple2Kit's `onPageWrite`) takes it off layer
+3, the rest of the cell back on the page as the code drew it: the Apple's
+pixels. CLEAR_SCREEN ($4824) empties page 1's texts. CHAR_OUT has a switch
+under *Loader*, marked as drawing on the native layer; off, its letters are
+the Apple's pixels from the next one on. Followed only where its code is the
+loader's (fingerprint $4F06‑$4F08, $4F0C‑$50DF, the same in every v1.0 and
+v1.1 dump; v2.0's differs). `loader_check`'s *texts* checks the save's
+prompts: each letter's cell is black on the page and holds its glyph as
+drawn, no glyph is left as the Apple's pixels, none with the switch off.
+
+The menu's DRAW_PICTURE and XOR_BLOCK are natives too, where a JSR calls
+them: Swift in place of their code (`MenuDrawing.installMenuNatives`).
 
 The disks are what `DiskDrive` has: the program disk's two sides of the
 world's version and one storage disk. The program disk is write‑protected,

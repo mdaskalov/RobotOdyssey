@@ -7,7 +7,7 @@ typealias ByteSymbol = KeyPath<GameSymbols, Byte>
 typealias RoutineSymbol = KeyPath<GameSymbols, Routine>
 
 nonisolated extension RAM where Map: GameSymbols {
-    /// A sprite: its address (`RobotDrawing`).
+    /// A sprite: its address.
     @inline(__always)
     subscript(dynamicMember s: KeyPath<Map, Sprite>) -> Int {
         address(s)

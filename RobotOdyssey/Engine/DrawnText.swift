@@ -5,7 +5,7 @@ import Foundation
 /// _COLOUR, _X, _Y), laid out as the 6502 code lays them out, the letters it
 /// leaves out left out; or a letter the loader's CHAR_OUT drew
 /// (`Loader.charOutLetter`), in a cell of the same size.  A drawing on
-/// layer 3 (`PageLayers`): the canvas draws them in a modern font over the
+/// the texts (`PageLayers`): the canvas draws them in a modern font over the
 /// page drawn without them.
 nonisolated struct DrawnText: Equatable {
     /// Style 2 is big text (DRAW_BIG_TEXT): the letters doubled in both

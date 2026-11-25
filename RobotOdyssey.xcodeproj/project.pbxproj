@@ -212,7 +212,7 @@
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				C4AC079F30B62A84002E876A /* XCRemoteSwiftPackageReference "Apple2Kit" */,
+				C4B9B28A30B76FFB00779F91 /* XCRemoteSwiftPackageReference "Apple2Kit" */,
 			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
@@ -617,12 +617,12 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		C4AC079F30B62A84002E876A /* XCRemoteSwiftPackageReference "Apple2Kit" */ = {
+		C4B9B28A30B76FFB00779F91 /* XCRemoteSwiftPackageReference "Apple2Kit" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/mdaskalov/Apple2Kit.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.10.0;
+				minimumVersion = 1.11.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

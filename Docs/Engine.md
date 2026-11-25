@@ -558,21 +558,21 @@ there is no ROM behind its vector.
 So level and room code always runs as the original code, and engine
 routines become Swift one at a time.
 
-> **Branch `layers` (2026‑11‑23/24):** every engine routine runs as the
-> original 6502 code; the natives are Apple2Kit's traced natives
-> (`Native`, `Natives.swift`): where the code reaches the routine, the
-> native draws what it draws on the canvas's layers (`PageLayers`), then
-> the original code runs, memory, registers and cycles the original's. The
-> Swift ports of input, object motion and PLAY_SOUNDS are gone (main has
-> them). The engine's natives:
+> **Since 2026‑11‑23 (layers since 2026‑11‑25):** every engine routine
+> runs as the original 6502 code, memory, registers and cycles the
+> original's; the natives are Apple2Kit's natives (`Native`,
+> `Natives.swift`), run where a JSR calls the routine: they say where its
+> code draws (Frontends.md "The native layer"). The Swift ports of input,
+> object motion, PLAY_SOUNDS and the robot drawing are gone. The engine's
+> natives:
 
 | Routines | Draws on | File | Worlds |
 |---|---|---|---|
-| DRAW_TEXT $A2EA (not big text), DRAW_BIG_TEXT | layer 3: the texts in the Mac's font | `DrawnText` | all |
-| DRAW_SPRITE $AF1F | layer 4: the native page | `PageLayers.drawSprite` | all |
-| DRAW_ROBOTS $D2BC, DRAW_ROBOT_INTERIOR $D72B (kit/lab $D2AB/$D674), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX (Robots.md) | layer 4, on the native RAM | `RobotDrawing`, `RobotDrawing+Graphics` | all |
+| DRAW_TEXT $A2EA, big text too (DRAW_BIG_TEXT is reached by a JMP, $A2F6) | the texts in the Mac's font; the code on hidden layer 1 (`PageLayers.textLayer`) | `DrawnText` | all |
+| DRAW_SPRITE_COLOUR $9CC3 (JMPs to DRAW_SPRITE), DRAW_SPRITE $AF1F | layer 2: the code, reading through it | – | all |
+| DRAW_ROBOTS $D2BC, DRAW_ROBOT_INTERIOR $D72B (kit/lab $D2AB/$D674), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX they call (Robots.md) | layer 2: the code, reading through it | – | all |
 
-The paragraphs below describe the natives as main has them.
+The paragraphs below describe the natives of the earlier design.
 
 A native routine takes no CPU cycles unless it reports them
 (`Engine.elapsed`, added to the CPU's when it returns). PLAY_SOUNDS does, to

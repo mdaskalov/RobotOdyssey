@@ -36,11 +36,12 @@ nonisolated extension Loader {
     static func installMenuNatives(on machine: Machine) {
         for native in menuNatives {
             let code = Fingerprint(native.routine)
-            machine.hook(native.entry, name: native.name) { m in
-                guard code.matches(m.apple.cpu.mem) else { return false }
+            // Where a JSR calls the routine: Swift in place of its code, which
+            // returns at once.
+            machine.native(native.entry, name: native.name) { m, call in
+                guard code.matches(m.apple.cpu.mem) else { return call.run() ?? 0 }
                 m.apple.cpu.withRAM(LoaderSymbols.map) { native.run($0) }
-                m.apple.cpu.returnFromSubroutine()
-                return true
+                return 0
             }
         }
     }

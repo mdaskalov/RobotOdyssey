@@ -30,9 +30,9 @@
 //            then Ctrl-E must turn WALLS_ON off and on;
 //   texts:   Level 1, Esc S, the save's prompts (a name typed with a
 //            backspace): CHAR_OUT's letters on layer 3 (`Loader.charOutLetter`),
-//            on every screen each letter's cell on the page must hold its
-//            glyph, layer 2 (the shadow) the page but for the letters' cells
-//            (blank there), every glyph on the page a letter on layer 3;
+//            on every screen each letter's cell must be blank on the page
+//            and hold its glyph as CHAR_OUT drew it (kept with the layers),
+//            every glyph on the page a letter on layer 3;
 //            with CHAR_OUT switched off none;
 //   save:    Level 1, Esc S: the game saved on a new storage disk (letter A,
 //            a name), back in Level 1; the slot read back (savedGames) must
@@ -404,7 +404,7 @@ struct LoaderCheck {
     /// Checks the loader's screen against its layers; returns the letters on layer 3.
     static func loaderTexts(_ session: Session, _ name: String, off: Bool) -> Int {
         let frame = session.loop.shownFrame()
-        let page = frame.page.bytes, pixels = frame.shadow.bytes
+        let page = frame.page.bytes, kept = session.loop.shownLetterCells()
         let mem = session.loop.memory
         let font = LoaderSymbols.address(\.charFont)
         func glyph(_ code: UInt8) -> [UInt8] { Array(mem[font + 8 * Int(code - 0xA0) ..< font + 8 * Int(code - 0xA0) + 8]) }
@@ -415,17 +415,15 @@ struct LoaderCheck {
             for l in text.letters {
                 letters += 1
                 let column = l.x / 7, top = 191 - l.y - 7
-                if cell(page, column: column, top: top) != glyph(l.code) {
-                    fail("\(name): \(DrawnText.character(l.code)) at column \(column), line \(top): its cell isn't its glyph")
+                if (0 ..< 8).compactMap({ kept[HiresScreen.lineOffset[top + $0] + column] }) != glyph(l.code) {
+                    fail("\(name): \(DrawnText.character(l.code)) at column \(column), line \(top): its cell as drawn isn't its glyph")
                 }
-                if cell(pixels, column: column, top: top).contains(where: { $0 != 0 }) {
+                if cell(page, column: column, top: top).contains(where: { $0 != 0 }) {
                     fail("\(name): \(DrawnText.character(l.code)) at column \(column), line \(top): not blank on layer 2")
                 }
                 for i in 0 ..< 8 { inLetters.insert((top + i) * 40 + column) }
             }
         }
-        let differ = (0 ..< page.count).filter { !inLetters.contains($0) && page[$0] != pixels[$0] }
-        if !differ.isEmpty { fail("\(name): layer 2 differs from the page outside the letters at \(differ.count) bytes") }
         // Every glyph on CHAR_OUT's grid (rows of 8 lines) is a letter on layer 3.
         for row in 0 ..< 24 {
             for column in 0 ..< 40 where !inLetters.contains(row * 8 * 40 + column) {

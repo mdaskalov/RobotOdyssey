@@ -86,9 +86,9 @@ nonisolated final class GameLoop {
     /// world's first tick.
     var mouse = false
     /// The machine keeps the canvas's layers of the pages while a world runs
-    /// (`Machine.layers`, `PageLayers`: the shadow, the texts and the native page),
+    /// (`Machine.layers`, `PageLayers`: the texts and the natives' layer),
     /// from the next world's start on, and while the loader runs, its texts
-    /// on layer 3 (`Machine.keepLoaderLayers`).  They change nothing in
+    /// among the texts (`Machine.keepLoaderLayers`).  They change nothing in
     /// memory; the viewer shows layers 2 to 4.
     var keepsLayers = true {
         didSet {
@@ -182,6 +182,10 @@ nonisolated final class GameLoop {
 
     /// The page on screen with its layers (`PageFrame`).
     func shownFrame() -> PageFrame { machine.shownFrame() }
+
+    /// The loader's letters' cells on the page on screen as CHAR_OUT drew
+    /// them, by their offsets in the page (black on the page itself).
+    func shownLetterCells() -> [Int: UInt8] { machine.shownLetterCells() }
 
     /// `room` drawn by the draw phase on `machine` (`DrawPhase.draw`), with
     /// its layers: the machine's copies keep them as it does.
@@ -295,7 +299,7 @@ nonisolated final class GameLoop {
     /// own animations go on as if the game drew the room tick after tick,
     /// rather than each tick showing the game's frozen values.  Once a tick.
     func preview(room: Int) throws -> HiresScreen {
-        try previewFrame(room: room).page
+        try previewFrame(room: room).screen
     }
 
     /// `preview` with its layers.

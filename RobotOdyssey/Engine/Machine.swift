@@ -26,10 +26,10 @@ nonisolated final class Machine {
     /// The cycles of the last two reads of the keyboard ($C000) that found no
     /// key (0: none since one was found).
     private var emptyKeyReads: (UInt64, UInt64) = (0, 0)
-    // The natives and hooks are Apple2Kit's hooks on `apple`, each native's
-    // by its name: switched off by it (`apple.switchedOff`), the original
-    // code draws on the shadow as on the page.  A switch counts from the
-    // next instruction.
+    // The natives and hooks are Apple2Kit's natives and hooks on `apple`,
+    // each native's by its name: switched off by it (`apple.switchedOff`),
+    // the original code draws on the page as ever.  A switch counts from
+    // the next call.
 
     /// The hooks `install` put in: the natives' and the sound observers'.
     private var installed: [HookID] = []
@@ -54,10 +54,10 @@ nonisolated final class Machine {
             }
         }
     }
-    /// The canvas's layers of the pages (`PageLayers`: the Apple's shadow
-    /// of the pages, and the native layer), while a world runs (`GameLoop`);
-    /// nil: none kept, the canvas shows the pages.  They change nothing in
-    /// memory.
+    /// The canvas's layers of the pages (`PageLayers`: the texts and the
+    /// natives' layer), while a world runs (`GameLoop`); nil: none kept, the
+    /// canvas shows the pages, the natives' code draws on them.  The code's
+    /// drawing on them isn't in memory's pages; nothing else changes.
     var layers: PageLayers? {
         get { pageLayers }
         set {
@@ -69,6 +69,9 @@ nonisolated final class Machine {
     private var pageLayers: PageLayers?
     /// The layers follow the loader's drawing (`keepLoaderLayers`), not the engine's.
     private var followsLoader = false
+    /// The loader's CHAR_OUT draws a letter's cell (`followLayers`): not a
+    /// write into a letter's cell.
+    private var drawsLetter = false
 
     /// A machine with `memory` (64K: main RAM, and at $D000-$FFFF the
     /// language card's bank 2 and $E000-$FFFF; $C000-$CFFF left out) and the
@@ -90,14 +93,14 @@ nonisolated final class Machine {
             return nil
         }
         apple.host = self
+        apple.hiddenLayers = [PageLayers.textLayer]     // the Mac draws the texts
         apple.mouseReportsClickOnce = true          // the game's (`AppleMouse.swift`)
     }
 
     /// Bank 1 of the language card as it is now, wherever it is mapped.
     var bank1: [UInt8] { Array(apple.languageCardRAM[0 ..< 0x1000]) }
 
-    /// An independent machine in the same state: memory and the shadow,
-    /// banks, registers, soft switches, devices, natives and layers.
+    /// An independent machine in the same state: memory, banks, registers, soft switches, devices, natives and layers.
     func copy() -> Machine {
         let m = Machine(apple: apple.copy(), variant: variant)      // the hooks with it
         m.beforeMouse = beforeMouse
@@ -128,19 +131,30 @@ nonisolated final class Machine {
 
     // MARK: natives
 
-    /// Installs `natives` (the world's `CodeCheck` chose them) as traced
-    /// natives that ignore graphics (Apple2Kit's `addNative`): each, by its
-    /// name, draws what its routine draws on the layers of the page the
-    /// engine draws on (`Native.draw`), while the layers are kept; and observers of the
-    /// sounds the game plays (`takeSounds`).  Returns them with their entry
-    /// points.
+    /// Installs `natives` (the world's `CodeCheck` chose them) as Apple2Kit
+    /// natives: each, by its name, where its routine is called while the
+    /// layers are kept, puts a text on them, its code's pixels on the
+    /// hidden texts' layer, or
+    /// draws its code on the sprites' layer (`Native.Drawing`), on the page
+    /// the engine draws on; and observers of
+    /// the sounds the game plays (`takeSounds`).  Returns them with their
+    /// entry points.
     @discardableResult
     func install(_ natives: [Native]) -> [(native: Native, entry: UInt16)] {
         guard variant != nil else { return [] }
         for native in natives {
-            installed.append(apple.addNative(at: native.entry, name: native.name, flags: .ignoresGraphics) { apple in
-                guard let m = apple.host as? Machine, let layers = m.layers, native.draw(apple.cpu, layers, m.drawnPage) else { return nil }
-                return Machine.drawn
+            installed.append(apple.addNative(at: native.entry, name: native.name) { call in
+                // Inside a native's drawing the code draws where it draws.
+                guard !call.machine.drawsOnLayer, let m = call.machine.host as? Machine, let layers = m.layers
+                else { return call.run() ?? 0 }
+                let page = m.drawnPage
+                switch native.drawing {
+                case .text(let draw):
+                    draw(call.cpu, layers, page)
+                    return call.run(into: .layer(PageLayers.textLayer)) ?? 0
+                case .layer:
+                    return call.run(into: .layer(PageLayers.sprites)) ?? 0
+                }
             })
         }
         // A sound: its kind by its generator (PLAY_SOUNDS has rotated the
@@ -156,9 +170,6 @@ nonisolated final class Machine {
         }
         return natives.map { ($0, $0.entry) }
     }
-
-    /// A native's end: it drew where it started (`Native.draw`).
-    private static let drawn: (Apple2Machine, NativeCall) -> Void = { _, _ in }
 
     /// Takes the natives out, for the engine of another world, in `variant`
     /// (`install` puts in those its code check allows).
@@ -187,6 +198,20 @@ nonisolated final class Machine {
         }
     }
 
+    /// Puts in a native for the routine at `address` (in place of a hook or
+    /// native there): where a JSR calls it, `run` decides what the call does
+    /// (Apple2Kit's `addNative`; without `call.run()` the routine's code is
+    /// left out), and returns the cycles it takes.  One with a `name` can be
+    /// switched off (`apple.switchedOff`).
+    func native(_ address: Int, name: String? = nil, _ run: @escaping (Machine, NativeCall) -> UInt64) {
+        let a = UInt16(address)
+        if let old = hookIDs[a] { apple.removeHook(old) }
+        hookIDs[a] = apple.addNative(at: a, name: name) { call in
+            guard let m = call.machine.host as? Machine else { return call.run() ?? 0 }
+            return run(m, call)
+        }
+    }
+
     /// The random generator (RANDOM, a shift register) never leaves 0, and
     /// Level 4 waits for a usable number.  On the Apple the monitor's
     /// keyboard wait has stirred these bytes by the time a world starts.
@@ -204,19 +229,30 @@ nonisolated final class Machine {
         frame(page: apple.video.page2 ? 1 : 0, screen: apple.hiresScreen())
     }
 
+    /// The loader's letters' cells on the page on screen as CHAR_OUT drew
+    /// them (`PageLayers.letterCellBytes`).
+    func shownLetterCells() -> [Int: UInt8] {
+        layers?.letterCellBytes(page: apple.video.page2 ? 1 : 0) ?? [:]
+    }
+
     /// The page the engine draws on with its layers: what a draw phase drew.
     func drawnFrame() -> PageFrame {
         frame(page: drawnPage, screen: drawnScreen())
     }
 
     private func frame(page p: Int, screen: HiresScreen) -> PageFrame {
-        guard let layers else { return PageFrame(page: screen) }
-        return PageFrame(page: screen, shadow: apple.shadowScreen(page2: p == 1), texts: layers.texts[p], natives: layers.nativePage(p))
+        PageFrame(screen: screen, texts: layers?.texts[p] ?? [])
+    }
+
+    /// `page`'s drawing starts again: its texts emptied, its bytes layer 0's.
+    private func clearLayers(page: Int) {
+        layers?.clear(page: page)
+        apple.clearLayers(page2: page == 1)
     }
 
     /// Keeps the canvas's layers of the pages while the loader runs (`keep`;
     /// else none), following the loader's drawing: its texts (CHAR_OUT) on
-    /// layer 3, owning their cells (`PageLayers.textsOwnCells`), page 1's
+    /// the texts, owning their cells (`PageLayers.textsOwnCells`), page 1's
     /// emptied where CLEAR_SCREEN clears it (`Loader.charOutLetter`).
     func keepLoaderLayers(_ keep: Bool) {
         pageLayers = keep ? PageLayers(textsOwnCells: true) : nil
@@ -232,46 +268,51 @@ nonisolated final class Machine {
     /// Where a page's drawing starts: DRAW_ROOM_TILES.
     private static let drawRoomTiles = UInt16(GameSymbols.address(\.drawRoomTiles))
 
-    /// The layers came or went: the shadow kept while they are, with an
-    /// observer where a page's drawing starts (DRAW_ROOM_TILES).  The
-    /// loader's (`keepLoaderLayers`): where CLEAR_SCREEN clears page 1, the
-    /// native CHAR_OUT by its name, and the code's writes into its letters'
-    /// cells.
+    /// The layers came or went: while they are kept, an observer where a
+    /// page's drawing starts (DRAW_ROOM_TILES).  The loader's
+    /// (`keepLoaderLayers`): where CLEAR_SCREEN clears page 1, the native
+    /// CHAR_OUT by its name, and the code's writes into its letters' cells.
     private func followLayers() {
-        apple.keepsShadow = layers != nil
-        apple.onShadowWrite = nil
+        apple.onPageWrite = nil
         for hook in layerHooks { apple.removeHook(hook) }
         layerHooks = []
         guard layers != nil else { return }
         if followsLoader {
             layerHooks.append(apple.addObserver(at: Loader.clearScreenEntry) { apple in
-                (apple.host as? Machine)?.layers?.clear(page: 0)
+                (apple.host as? Machine)?.clearLayers(page: 0)
             })
-            layerHooks.append(apple.addNative(at: Loader.charOutEntry, name: Loader.charOutName, flags: .ignoresGraphics) { apple in
-                guard let m = apple.host as? Machine, let layers = m.layers, let (letter, page) = Loader.charOutLetter(apple.cpu)
-                else { return nil }
-                return { apple, _ in
-                    let base = 0x2000 + page * PageLayers.pageSize
-                    for offset in layers.add(letter: letter, page: page) { apple.writeShadow(base + offset, 0) }
-                }
+            // The letter among the texts: the code draws its cell on the page (not
+            // a write into a letter's cell), which then keeps it black, the
+            // cell's bytes kept for `written`.
+            layerHooks.append(apple.addNative(at: Loader.charOutEntry, name: Loader.charOutName) { call in
+                guard !call.machine.drawsOnLayer, let m = call.machine.host as? Machine, let layers = m.layers,
+                      let (letter, page) = Loader.charOutLetter(call.cpu)
+                else { return call.run() ?? 0 }
+                m.drawsLetter = true
+                defer { m.drawsLetter = false }
+                guard let cycles = call.run() else { return 0 }
+                let base = 0x2000 + page * PageLayers.pageSize, cpu = call.cpu
+                for offset in layers.add(letter: letter, page: page, cell: { cpu.mem[base + $0] }) { cpu.mem[base + offset] = 0 }
+                return cycles
             })
             followLoaderWrites()
             return
         }
         layerHooks.append(apple.addObserver(at: Machine.drawRoomTiles) { apple in
             guard let m = apple.host as? Machine else { return }
-            m.layers?.clear(page: m.drawnPage)
+            m.clearLayers(page: m.drawnPage)
         })
     }
 
     /// The loader's letters own their cells: the code writing into one
-    /// takes the letter off layer 3, its cell onto layer 2 as memory has it.
+    /// takes the letter off the texts, the rest of its cell back on the page
+    /// as the code drew it.
     private func followLoaderWrites() {
-        apple.onShadowWrite = { [unowned self] address in
-            guard let layers else { return }
+        apple.onPageWrite = { [unowned self] address in
+            guard !drawsLetter, let layers else { return }
             let page = address >= 0x4000 ? 1 : 0, base = 0x2000 + page * PageLayers.pageSize
-            for offset in layers.written(page: page, offset: address - base) {
-                apple.writeShadow(base + offset, apple.cpu.mem[base + offset])
+            for (offset, byte) in layers.written(page: page, offset: address - base) {
+                apple.cpu.mem[base + offset] = byte
             }
         }
     }
@@ -286,6 +327,11 @@ nonisolated final class Machine {
             let y = 191 - line
             let address = Int(mem[\.lineLowTable, y]) | Int(mem[high + y]) << 8
             screen.bytes.replaceSubrange(line * 40 ..< line * 40 + 40, with: mem[address ..< address + 40])
+            for x in 0 ..< 40 {
+                screen.layers[line * 40 + x] = apple.layer(at: address + x)
+                screen.hidden[line * 40 + x] = apple.hiddenDots(at: address + x)
+                screen.passed[line * 40 + x] = apple.passedDots(at: address + x)
+            }
         }
         return screen
     }
@@ -326,7 +372,7 @@ nonisolated struct DrawPhase {
         machine.apple.cpu.sp = UInt8(DrawPhase.stack)
         // A world's own loop (e.g. Level 5's transporter) may flip pages itself: stop there too.
         let flipPage = UInt16(GameSymbols.address(\.flipPage))
-        try machine.apple.cpu.call(UInt16(start), stopAt: [UInt16(end), flipPage], maxSteps: 3_000_000)
+        try machine.apple.call(UInt16(start), stopAt: [UInt16(end), flipPage], maxSteps: 3_000_000)
         return machine.drawnScreen()
     }
 
