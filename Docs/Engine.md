@@ -569,8 +569,8 @@ routines become Swift one at a time.
 | Routines | Draws on | File | Worlds |
 |---|---|---|---|
 | DRAW_TEXT $A2EA, big text too (DRAW_BIG_TEXT is reached by a JMP, $A2F6) | the texts in the Mac's font; the code on hidden layer 1 (`PageLayers.textLayer`) | `DrawnText` | all |
-| DRAW_SPRITE_COLOUR $9CC3 (JMPs to DRAW_SPRITE), DRAW_SPRITE $AF1F | layer 2: the code, reading through it | – | all |
-| DRAW_ROBOTS $D2BC, DRAW_ROBOT_INTERIOR $D72B (kit/lab $D2AB/$D674), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX they call (Robots.md) | layer 2: the code, reading through it | – | all |
+| DRAW_SPRITE_COLOUR $9CC3: DRAW_SPRITE in colour X, every coloured sprite (JMPs to DRAW_SPRITE $AF1F, no native since 2026‑11‑26: its only JSR, $A4A6, is big text's, inside DRAW_TEXT). Its native fires on a caller's tail call too (`JMP $9CC3`: a sentry's head, DRAW_GRAB_BOX; `Native.onJump`, Frontends.md) | layer 2: the code, reading through it | – | all |
+| DRAW_ROBOTS $D2BC (kit/lab $D2AB), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX it calls (Robots.md). DRAW_ROBOT_INTERIOR is no native since 2026‑11‑26: only sprites, through DRAW_SPRITE_COLOUR | layer 2: the code, reading through it | – | all |
 
 The paragraphs below describe the natives of the earlier design.
 

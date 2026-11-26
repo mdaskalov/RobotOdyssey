@@ -104,7 +104,7 @@ struct NativeDrawing: Equatable {
 ///   letter in the accented letter.  The arrows and shafts come from SF Mono
 ///   (`TextFont.arrows`), ← and → lowered onto their shafts' line.
 /// * Over them the **sprites' layer**: the sprites (DRAW_SPRITE) and the
-///   robots (DRAW_ROBOTS, DRAW_ROBOT_INTERIOR) as their code drew them on
+///   robots (DRAW_ROBOTS) as their code drew them on
 ///   it, the dots it cleared or set opaque (black too), the rest transparent:
 ///   the dots its masks passed through (`Apple2Machine.passedDots`) too.
 ///

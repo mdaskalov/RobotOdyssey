@@ -12,7 +12,7 @@ import Foundation
 ///   (DRAW_TEXT): in memory as on the Apple, but the Mac draws them
 ///   (`texts`, in a modern font);
 /// * layer 2 (`sprites`): the sprites and the robots as the original code
-///   draws them (DRAW_SPRITE, DRAW_ROBOTS, DRAW_ROBOT_INTERIOR).
+///   draws them (DRAW_SPRITE_COLOUR, DRAW_ROBOTS).
 ///
 /// The canvas shows layers 0 and 1, over them the texts, over them layer 2
 /// (`Screen.images`, groups `shown`).  A text's dots are hidden
@@ -42,6 +42,49 @@ nonisolated final class PageLayers {
     /// The layers the canvas shows, in groups: the page (the texts' dots
     /// hidden) under the texts, the sprites and robots over them.
     static let shown = [0 ... Int(textLayer), Int(sprites) ... Int(sprites)]
+    /// The layers, bottom up, with their names (the sidebar's *Layers*).
+    static let all: [(layer: UInt8, name: String)] = [(0, "Page"), (textLayer, "Texts"), (sprites, "Sprites")]
+
+    /// What draws on `layer`, in a few words.
+    static func contents(_ layer: UInt8) -> String {
+        switch layer {
+        case 0: "the 6502 code"
+        case textLayer: "in the Mac's font"
+        case sprites: "sprites, robots"
+        default: ""
+        }
+    }
+
+    /// `screen` without the layers in `hidden`, to see what the others hold
+    /// (the sidebar's eye buttons): a byte of a hidden layer keeps only the
+    /// dots its code passed through (the layers' under it); layer 0
+    /// hidden, its bytes are black, and so are the dots the others passed
+    /// through over them, and the room's dots in a text's bytes.  The
+    /// texts' own dots are hidden anyway: the texts layer hidden, its bytes
+    /// stay (the room's dots in them), the texts in the Mac's font go
+    /// (`ViewerModel.hiddenLayers`).
+    static func screen(_ screen: HiresScreen, hiding hidden: Set<UInt8>) -> HiresScreen {
+        guard !hidden.isEmpty else { return screen }
+        var s = screen
+        let page = hidden.contains(0)
+        for i in s.bytes.indices {
+            let layer = s.layers[i]
+            if layer == 0 {
+                if page { s.bytes[i] = 0 }
+                continue
+            }
+            if hidden.contains(layer) && layer != textLayer {
+                s.bytes[i] &= s.passed[i] | 0x80
+                s.layers[i] = 0
+                s.passed[i] = 0
+            }
+            if page {
+                // Left: a shown layer's own dots, and the hidden ones (black).
+                s.bytes[i] &= s.layers[i] == textLayer || s.layers[i] == 0 ? s.hidden[i] | 0x80 : ~s.passed[i]
+            }
+        }
+        return s
+    }
 
     /// The texts of page 1 and page 2, in the order drawn.
     private(set) var texts: [[DrawnText]] = [[], []]

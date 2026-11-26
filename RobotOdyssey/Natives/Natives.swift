@@ -18,10 +18,13 @@ import MOS6502
 /// The natives the code of one calls (big text's letters are
 /// DRAW_SPRITE's, the robots' sprites) draw where it draws.  DRAW_TEXT is
 /// the texts' only native, big text too: it reaches DRAW_BIG_TEXT by a JMP
-/// ($A2F6, A its only change), which no native sees.  So does
-/// DRAW_SPRITE_COLOUR ($9CC3) DRAW_SPRITE (the objects', the robots', the
-/// levels' own sprites): both are natives (big text JSRs DRAW_SPRITE).  Switched off,
-/// the code runs as ever and draws on the page: the Apple's pixels.
+/// ($A2F6, A its only change), which no native sees.  DRAW_SPRITE is no
+/// native: DRAW_SPRITE_COLOUR reaches it by a JMP ($9CCD), and its one JSR
+/// ($A4A6) is big text's, inside DRAW_TEXT: a native there would never
+/// decide where a sprite is drawn.  DRAW_SPRITE_COLOUR fires on a JMP too
+/// (`onJump`): many callers draw their last sprite by `JMP
+/// DRAW_SPRITE_COLOUR`.  Switched off, the code runs as ever and
+/// draws on the page: the Apple's pixels.
 nonisolated struct Native {
     /// What the native does with the drawing.
     enum Drawing {
@@ -36,9 +39,20 @@ nonisolated struct Native {
     /// The routine in the engine's map: where it starts, and its code.
     let routine: Routine
     let drawing: Drawing
+    /// Also where a JMP gets there (`Apple2Machine.addNative(onJump:)`):
+    /// a caller's tail call.
+    var onJump = false
 
     /// Where the routine starts.
     var entry: UInt16 { UInt16(routine.address) }
+
+    /// The layer its code draws on (`PageLayers`).
+    var layer: UInt8 {
+        switch drawing {
+        case .text: PageLayers.textLayer
+        case .layer: PageLayers.sprites
+        }
+    }
 
     /// The natives of a world of `variant`: engine main's, then its engine's.
     static func all(_ variant: Variant) -> [Native] {
@@ -47,13 +61,14 @@ nonisolated struct Native {
 
     /// Engine main's natives: the same in every world and version.
     private static let main: [Native] = {
-        func native(_ routine: RoutineSymbol, _ drawing: Drawing) -> Native {
-            Native(name: GameSymbols.name(of: routine), routine: GameSymbols.common[keyPath: routine], drawing: drawing)
+        func native(_ routine: RoutineSymbol, _ drawing: Drawing, onJump: Bool = false) -> Native {
+            Native(name: GameSymbols.name(of: routine), routine: GameSymbols.common[keyPath: routine], drawing: drawing,
+                   onJump: onJump)
         }
         return [
             native(\.drawText, .text { cpu, layers, page in layers.add(DrawnText(cpu.mem), page: page) }),
-            native(\.drawSpriteColour, .layer),
-            native(\.drawSprite, .layer),
+            // Its callers' last sprite is often a tail call (a sentry's head, the grab box).
+            native(\.drawSpriteColour, .layer, onJump: true),
         ]
     }()
 
@@ -67,9 +82,12 @@ nonisolated struct Native {
         }
     })
 
-    /// DRAW_ROBOTS and DRAW_ROBOT_INTERIOR by `map`: their code draws on the sprites' layer.
+    /// DRAW_ROBOTS by `map`: its code draws on the sprites' layer, the
+    /// robots' bodies and the sprites it calls.  DRAW_ROBOT_INTERIOR is no
+    /// native (2026-11-26): it draws only sprites (the battery, the
+    /// thrusters, the bumpers, the periscope), through DRAW_SPRITE_COLOUR.
     private static func robotNatives<Map: EngineSymbols>(_ map: Map) -> [Native] {
-        [\Map.drawRobots, \.drawRobotInterior].map { Native(name: map.name(of: $0), routine: map[keyPath: $0], drawing: .layer) }
+        [Native(name: map.name(of: \Map.drawRobots), routine: map.drawRobots, drawing: .layer)]
     }
 }
 

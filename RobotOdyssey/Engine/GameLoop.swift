@@ -172,6 +172,11 @@ nonisolated final class GameLoop {
     /// The Apple the game runs on: its keyboard, game port and mouse card
     /// are the game's input (`keyDown`, `gamePort`, `moveMouse`...).
     var apple: Apple2Machine { machine.apple }
+    /// The layers whose natives draw nowhere (`Machine.discardedLayers`).
+    var discardedLayers: Set<UInt8> {
+        get { machine.discardedLayers }
+        set { machine.discardedLayers = newValue }
+    }
 
     /// Main RAM as the CPU sees it, and language card bank 1.
     var memory: [UInt8] { machine.apple.cpu.mem }

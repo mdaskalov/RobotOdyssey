@@ -250,6 +250,12 @@ nonisolated class GameSymbols: SymbolMap, @unchecked Sendable {
     let followAt = Routine(0x9C7C)
     let followLink = Routine(0x9C88)
     let gfxInit = Routine(0x9CA1)
+    /// DRAW_SPRITE in colour X: PATTERN_EVEN and PATTERN_ODD from
+    /// COLOUR_PATTERN0/1, then a JMP to DRAW_SPRITE.  Every coloured sprite
+    /// goes through it: the objects (DRAW_ROOM_OBJECTS), the robots' parts,
+    /// the grab box, the levels' own sprites.  Many callers reach it by a
+    /// JMP of their own as their last sprite (a sentry's head, the grab
+    /// box): its native fires on those too (`Native.onJump`).
     let drawSpriteColour = Routine(0x9CC3, code: 0x9CC3 ..< 0x9CD0, md5: "22349f547a0bf905106ac2cc674e28d6")
     let setTileColours = Routine(0x9CD0)
     let drawRoomTiles = Routine(0x9D03)
@@ -350,7 +356,19 @@ nonisolated class GameSymbols: SymbolMap, @unchecked Sendable {
     /// the player: NOPs on the disk, the loader puts the hook in (the levels'
     /// is CARRY_WIRES).
     let grabHook = Byte(0xA66D)
-    let engA6AD = Routine(0xA6AD)
+
+    /// The grab box (16 rows of 7 pixels): solid where nothing was held at
+    /// the press (GRABBED_AT_PRESS $FF), dotted where something was.
+    let grabBoxSprite = Table(0xA68D)
+    let grabBoxDottedSprite = Table(0xA69D)
+
+    /// The box around what the player holds (GRABBED_OBJECT; nothing: the
+    /// player), in the tick a button is down (GRAB_BUTTON_HISTORY bit 0),
+    /// if it is in the player's room: GRAB_BOX_SPRITE or
+    /// GRAB_BOX_DOTTED_SPRITE in its colour with bits 0-1 set, by a JMP to
+    /// DRAW_SPRITE_COLOUR.  The draw phase's last, outside a robot and the
+    /// tools.
+    let drawGrabBox = Routine(0xA6AD)
 
     /// TOUCH_SEARCH with TOUCH_FILTER set: every object (TOUCH_ANY), or
     /// those the player can take (TOUCH_TAKEABLE: TAKEABLE_Q, OBJ_FLAGS not $FF).

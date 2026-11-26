@@ -14,6 +14,9 @@ struct GameCommands: Commands {
             Divider()
             Button("Close All Disks") { model.closeAll() }
                 .disabled(model.disks.isEmpty)
+            Divider()
+            Button("Show Storage Disks in Finder") { StorageDisks.show(DiskDrive.storageName) }
+                .help("The storage disks the game wrote (save.dsk…), kept in the app's folder")
         }
         CommandGroup(before: .toolbar) {
             Picker("Display", selection: $model.mode) {
@@ -41,15 +44,16 @@ struct GameCommands: Commands {
         }
         CommandMenu("Machine") {
             Group {
-                Toggle("Play", isOn: $model.playing)
+                Toggle("Play", isOn: $model.play)
                     .keyboardShortcut("p", modifiers: [.command, .shift])
+                    .disabled(!model.canPlay)
                 Button(model.paused ? "Run" : "Pause") { model.paused.toggle() }
                     .keyboardShortcut("p")
                 Button("Step Tick") { model.stepTick() }
                     .keyboardShortcut("t")
                     .disabled(!model.paused)
                 Divider()
-                Button("Restart World") { model.restartGame() }
+                Button(model.restartsGame ? "New Game…" : "Restart World") { model.requestRestart() }
                     .keyboardShortcut("r")
             }
             .disabled(model.selectedWorld == nil)

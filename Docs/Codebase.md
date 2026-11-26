@@ -62,8 +62,10 @@ the menu's draw in Swift in place of theirs.
 | `LoaderText` | CHAR_OUT's letters among the texts |
 | `MenuDrawing` | the menu's DRAW_PICTURE and XOR_BLOCK |
 
-DRAW_TEXT (big text too) and DRAW_SPRITE are declared in `Natives`; their
-drawing is `DrawnText` and `PageLayers.drawSprite`.
+DRAW_TEXT (big text too), DRAW_SPRITE_COLOUR and the robot drawing are
+declared in `Natives`, each with its layer (`Native.layer`); the texts are
+`DrawnText`, the layers `PageLayers` (names, and `screen(_:hiding:)` for the
+sidebar's eye buttons).
 
 **Viewer/** – SwiftUI. `ViewerModel` (state: disks, worlds, the loop, the
 images, the mouse), `RoomCanvas` + `NativeLayer` (layers 1–2 as an image,

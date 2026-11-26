@@ -18,7 +18,9 @@ they do **not** reset the rainbow step ($8E9B) before drawing robot 0.
 v1.0 differs from v1.1 only in `JSR $9CC3 / RTS` → `JMP $9CC3` at the end of
 the interior code (one byte, everything after it moves).
 
-Natives: DRAW_ROBOTS and DRAW_ROBOT_INTERIOR of the three builds
+Natives: DRAW_ROBOTS of the three builds (DRAW_ROBOT_INTERIOR was one
+until 2026‑11‑26: it draws only sprites, the battery, the thrusters, the
+bumpers and the periscope, through the native DRAW_SPRITE_COLOUR)
 (`Native.all`, Natives.swift); their addresses are in `GameSymbols`
 (Symbols.md). Their original code draws the robots on the canvas's layer 2, the sprites' layer
 (Frontends.md "The native layer"), only where the code's MD5 is the build's

@@ -43,6 +43,12 @@ struct ContentView: View {
         .onChange(of: model.windowSizings) { sizer.choose(model) }
         .navigationTitle(model.selectedWorld?.name ?? "Robot Odyssey")
         .toolbar { toolbar }
+        .confirmationDialog("Start a new game?", isPresented: $model.confirmingNewGame) {
+            Button("New Game", role: .destructive) { model.restartGame() }
+        } message: {
+            Text("The game starts again in \(model.gameStartName ?? "the world it started in"). "
+                 + "What you did in \(model.playedWorldName ?? "this world") since your last save (Esc S) is lost.")
+        }
         .fileImporter(isPresented: $model.choosingDisks, allowedContentTypes: ViewerModel.diskTypes,
                       allowsMultipleSelection: true) { model.open($0) }
         .dropDestination(for: URL.self) { urls, _ in
@@ -56,13 +62,13 @@ struct ContentView: View {
             if let i = args.firstIndex(of: "-openDisks") {
                 model.openAtLaunch(args[(i + 1)...].prefix { !$0.hasPrefix("-") }.map { URL(fileURLWithPath: $0) })
                 model.sizeWindowAtLaunch()
-                model.playing = true
+                model.play = true
                 return
             }
             #endif
             model.openAtLaunch()
             model.sizeWindowAtLaunch()
-            model.playing = true
+            model.play = true
         }
     }
 
@@ -81,9 +87,13 @@ struct ContentView: View {
         ToolbarSpacer(.fixed)
         ToolbarItemGroup {
             Group {
-                Toggle("Play", systemImage: "gamecontroller", isOn: $model.playing)
-                    .help("Play: the keyboard goes to the game (I J K M, ↑ ↓ for I M, space, ?, Esc…) and the loader, "
-                          + "and the view follows the player into the next level or the world chosen in the menu")
+                Toggle("Play", systemImage: "gamecontroller", isOn: $model.play)
+                    .disabled(!model.canPlay)
+                    .help(model.canPlay
+                          ? "Play: the keyboard goes to the game (I J K M, ↑ ↓ for I M, space, ?, Esc…) and the loader, "
+                            + "and the view follows the player into the next level or the world chosen in the menu"
+                          : "Play is in the game's world only (marked in the sidebar): other levels and saved games "
+                            + "are reached in the game, through its menus")
                 Button(model.paused ? "Run" : "Pause", systemImage: model.paused ? "play.fill" : "pause.fill") {
                     model.paused.toggle()
                 }
@@ -91,8 +101,10 @@ struct ContentView: View {
                 Button("Step", systemImage: "forward.frame.fill") { model.stepTick() }
                     .disabled(!model.paused)
                     .help("Run one tick")
-                Button("Restart", systemImage: "arrow.counterclockwise") { model.restartGame() }
-                    .help("Start the selected world again from its start-up state")
+                Button("Restart", systemImage: "arrow.counterclockwise") { model.requestRestart() }
+                    .help(model.restartsGame
+                          ? "Start a new game in \(model.gameStartName ?? "the world it started in")"
+                          : "Start the selected world again from its start-up state")
             }
             .disabled(model.selectedWorld == nil)
         }

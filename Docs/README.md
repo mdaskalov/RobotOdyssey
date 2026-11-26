@@ -378,7 +378,21 @@ space or the arrow keys to choose, Return to load; the saving prompts; the
 arrow keys are the Apple's there), and when it starts a
 world the sidebar selects that world and the game goes on there; the
 sidebar's *Game* ▸ *Drive* shows the disk in the drive and can insert another.
-*Restart* starts the selected world again from its start‑up state. *Step*
+*Play* is in the game's world only, marked in the sidebar: the game starts in
+Level 1 (with no game yet, in a world the menu starts: Level 1, a tutorial,
+the lab) and reaches other worlds only through the loader – the next level,
+the menu, a saved game restored. Levels 2‑5 as the disk has them and the
+saved games in the sidebar are not the game (Level 3 starts in a wall, the
+robots missing): choosing one, or any other world, turns *Play* off and only
+shows it, running from its start‑up state, while the game waits as it was
+left (`ViewerModel.gameLoop`); choosing the game's world again goes on with
+it, *Play* back on if it was. *Restart* in the game's world starts a new
+game where it started (Machine ▸ New Game…), after asking: what was played
+since the last save is lost; in another world it starts that world again
+from its start‑up state, without asking. File ▸ Show Storage Disks in
+Finder (and a saved game's line in the sidebar, right‑click) shows the
+folder the game's storage disks are kept in (`StorageDisks`), save.dsk
+selected once the game has written it. *Step*
 stops inside a tick that waits for a key. *Sound* plays the game's sounds
 (the game stops while one plays, as on the Apple; Ctrl‑S is the game's own
 switch), and the status shows the last one. Code rooms, and rooms the
@@ -394,7 +408,7 @@ size, or, when the screen has no room for that, fills the screen and
 switches to Fit; resizing the window by hand, or a panel leaving the room
 less space than the zoom needs, switches to Fit too:
 `WindowSizer`), then the panels Sidebar and Details (⌘1–2); Machine – Play (⇧⌘P),
-Pause/Run (⌘P), Step Tick (⌘T), Restart World (⌘R), Sound ▸ Enable Sound
+Pause/Run (⌘P), Step Tick (⌘T), Restart World or, in the game's world, New Game (⌘R), Sound ▸ Enable Sound
 and Volume (a slider, `VolumeMenuItem`, as Apple2Emu's; the volume kept, half
 by default as Apple2Kit's), and giving the game the mouse (as ⌘ alone does).
 The toolbar keeps the disks, Play, Pause, Step, Restart and the panels. It starts in Play without the panels

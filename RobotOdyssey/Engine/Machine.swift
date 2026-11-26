@@ -72,6 +72,11 @@ nonisolated final class Machine {
     /// The loader's CHAR_OUT draws a letter's cell (`followLayers`): not a
     /// write into a letter's cell.
     private var drawsLetter = false
+    /// The layers (not 0) whose natives draw nowhere (`.discard`): hidden on
+    /// the canvas (`ViewerModel.hiddenLayers`), the page keeps what is under
+    /// their drawing.  Their code runs as ever, reading back what it wrote;
+    /// only the pages differ.  From the next call.
+    var discardedLayers: Set<UInt8> = []
 
     /// A machine with `memory` (64K: main RAM, and at $D000-$FFFF the
     /// language card's bank 2 and $E000-$FFFF; $C000-$CFFF left out) and the
@@ -109,6 +114,7 @@ nonisolated final class Machine {
         m.layerHooks = layerHooks
         m.spriteHook = spriteHook                                   // `onDrawSprite` isn't copied
         m.drive = drive
+        m.discardedLayers = discardedLayers
         m.pageLayers = layers?.copy()
         m.followsLoader = followsLoader
         if followsLoader { m.followLoaderWrites() }
@@ -143,7 +149,7 @@ nonisolated final class Machine {
     func install(_ natives: [Native]) -> [(native: Native, entry: UInt16)] {
         guard variant != nil else { return [] }
         for native in natives {
-            installed.append(apple.addNative(at: native.entry, name: native.name) { call in
+            installed.append(apple.addNative(at: native.entry, name: native.name, onJump: native.onJump) { call in
                 // Inside a native's drawing the code draws where it draws.
                 guard !call.machine.drawsOnLayer, let m = call.machine.host as? Machine, let layers = m.layers
                 else { return call.run() ?? 0 }
@@ -151,9 +157,9 @@ nonisolated final class Machine {
                 switch native.drawing {
                 case .text(let draw):
                     draw(call.cpu, layers, page)
-                    return call.run(into: .layer(PageLayers.textLayer)) ?? 0
+                    return call.run(into: m.target(PageLayers.textLayer)) ?? 0
                 case .layer:
-                    return call.run(into: .layer(PageLayers.sprites)) ?? 0
+                    return call.run(into: m.target(PageLayers.sprites)) ?? 0
                 }
             })
         }
@@ -169,6 +175,11 @@ nonisolated final class Machine {
             })
         }
         return natives.map { ($0, $0.entry) }
+    }
+
+    /// Where a native of `layer` draws: there, or nowhere (`discardedLayers`).
+    private func target(_ layer: UInt8) -> DrawTarget {
+        discardedLayers.contains(layer) ? .discard : .layer(layer)
     }
 
     /// Takes the natives out, for the engine of another world, in `variant`

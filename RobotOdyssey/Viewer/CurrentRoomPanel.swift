@@ -31,9 +31,16 @@ struct Sidebar: View {
             ForEach(model.groups) { group in
                 Section(group.title) {
                     ForEach(group.worlds) { world in
-                        Label(world.name, systemImage: world.kind.systemImage).tag(SidebarItem.world(world.id))
+                        worldLine(world)
                     }
                 }
+                #if os(macOS)
+                .contextMenu {
+                    if let disk = group.storageDisk {
+                        Button("Show \(disk) in Finder") { StorageDisks.show(disk) }
+                    }
+                }
+                #endif
             }
             if !model.messages.isEmpty {
                 Section("Notes") {
@@ -44,6 +51,7 @@ struct Sidebar: View {
                 Button("Close All Disks", role: .destructive) { model.closeAll() }
             }
             if let world = model.selectedWorld {
+                Section("Layers") { layers }
                 Section("Native routines") { natives(world) }
             }
         }
@@ -66,6 +74,21 @@ struct Sidebar: View {
                 }
             }
         }
+    }
+
+    /// A world as a line; the game's marked: the one world Play is in.
+    private func worldLine(_ world: World) -> some View {
+        HStack {
+            Label(world.name, systemImage: world.kind.systemImage)
+            if world.id == model.playedWorldID {
+                Spacer()
+                Image(systemName: "gamecontroller")
+                    .foregroundStyle(.secondary)
+                    .help("The game: Play is in this world. Other worlds chosen here are only shown; "
+                          + "the game goes on as it was left when this one is chosen again")
+            }
+        }
+        .tag(SidebarItem.world(world.id))
     }
 
     /// A list as a line: its name and how many there are; it shows the list below the canvas.
@@ -194,11 +217,34 @@ struct Sidebar: View {
         }
     }
 
+    /// The canvas's layers (`PageLayers.all`), each with an eye button: hidden, the canvas
+    /// leaves it out (`ViewerModel.hiddenLayers`).
+    private var layers: some View {
+        ForEach(PageLayers.all, id: \.layer) { layer, name in
+            let shown = !model.hiddenLayers.contains(layer)
+            HStack {
+                Button {
+                    if shown { model.hiddenLayers.insert(layer) } else { model.hiddenLayers.remove(layer) }
+                } label: {
+                    Image(systemName: shown ? "eye" : "eye.slash")
+                        .frame(width: 20)
+                        .foregroundStyle(shown ? .primary : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(shown ? "Hide layer \(layer) on the canvas" : "Show layer \(layer) on the canvas")
+                Text("\(layer)").monospacedDigit().foregroundStyle(.secondary)
+                Text(name)
+                Spacer()
+                Text(PageLayers.contents(layer)).foregroundStyle(.secondary)
+            }
+            .font(.caption)
+        }
+    }
+
     /// The native routines with their entry points, each with a switch: under
     /// *Engine* the engine's (`Native.all`, as the loader's code check chose
-    /// them; *All* switches them all), drawing on the native layer (marked;
-    /// off: the Apple's pixels), and those whose code differs (left out);
-    /// under *Loader* the loader's.
+    /// them; *All* switches them all), each with the layer it draws on, and
+    /// those whose code differs (left out); under *Loader* the loader's.
     @ViewBuilder
     private func natives(_ world: World) -> some View {
         let natives = model.natives(world: world)
@@ -210,54 +256,49 @@ struct Sidebar: View {
         Group {
             if !natives.isEmpty || !differing.isEmpty {
                 Text("Engine").font(.caption).foregroundStyle(.secondary)
-                    .help("The engine's routines, the same in every world (the worlds' own code always runs as 6502 code)")
             }
             if !natives.isEmpty {
                 Toggle("All", sources: natives.map { isOn($0.native.name) }, isOn: \.self)
-                    .help("Off: the engine's drawing is the Apple's pixels")
+                    .help("Off: the engine draws on the page, the Apple's pixels")
             }
             ForEach(natives, id: \.native.name) { n in
-                nativeSwitch(n.native.name, String(format: "$%04X", n.entry), onLayer3: true)
-                    .help("Its drawing on the native layer, drawn by the Mac at its resolution in the order the game draws "
-                          + "(texts in SF Mono Medium; sprites and robots as the Apple shows them, black transparent); the original code runs as ever, "
-                          + "its cycles the Apple's. Off: the Apple's pixels. From the next page drawn")
+                nativeSwitch(n.native.name, String(format: "$%04X", n.entry), layer: n.native.layer)
             }
             ForEach(differing, id: \.self) { name in
                 LabeledContent(name) { Text("code differs: 6502") }
                     .font(.caption.monospaced())
                     .foregroundStyle(.orange)
-                    .help("The code of " + name + " differs from the version's "
-                          + "(a modified or damaged disk?): its drawing stays the Apple's pixels")
+                    .help("Its code differs from the version's: it draws on the page")
             }
             Text("Loader").font(.caption).foregroundStyle(.secondary)
-            nativeSwitch(Loader.skipIntro, String(format: "$%04X", LoaderSymbols.address(\.playIntro)))
-                .help("Steps over Robotropolis' intro, as a key press ends it. Off: the intro plays, pictures and tunes "
-                      + "(about 25 s), when Robotropolis is chosen in the menu")
-            nativeSwitch(Loader.charOutName, String(format: "$%04X", Loader.charOutEntry), onLayer3: true)
-                .help("The loader's texts (its messages, prompts and directories) on the native layer, drawn by the Mac "
-                      + "in SF Mono Medium; the loader draws them into its page as ever. Off: the Apple's pixels. "
-                      + "From the next letter")
+            nativeSwitch(Loader.skipIntro, String(format: "$%04X", LoaderSymbols.address(\.playIntro)),
+                         help: "Skips Robotropolis' intro. Off: it plays (about 25 s)")
+            // Its letters go among the texts (its cells black in memory).
+            nativeSwitch(Loader.charOutName, String(format: "$%04X", Loader.charOutEntry), layer: PageLayers.textLayer)
             ForEach(Loader.menuNatives, id: \.name) { native in
-                nativeSwitch(native.name, String(format: "$%04X", native.entry))
-                    .help("The menu's and the intro's drawing in Swift, at once: the intro's tunes don't wait for "
-                          + "the pictures. Off: the original 6502 code draws, taking its time")
+                nativeSwitch(native.name, String(format: "$%04X", native.entry),
+                             help: "Draws the menu and the intro in Swift, at once. Off: the 6502 code draws")
             }
         }
     }
 
-    /// A native's switch: its name, marked if it draws on the native layer, and its entry point.
-    private func nativeSwitch(_ name: String, _ entry: String, onLayer3: Bool = false) -> some View {
-        Toggle(isOn: isOn(name)) {
-            HStack {
+    /// A native's switch: its name, the layer it draws on (none: the page,
+    /// layer 0), and its entry point; `help` for one that draws on the page.
+    private func nativeSwitch(_ name: String, _ entry: String, layer: UInt8 = 0, help: String = "") -> some View {
+        let layerName = PageLayers.all.first { $0.layer == layer }?.name ?? "\(layer)"
+        return Toggle(isOn: isOn(name)) {
+            HStack(spacing: 4) {
                 Text(name)
-                if onLayer3 {
+                if layer != 0 {
                     Image(systemName: "square.3.layers.3d.top.filled").foregroundStyle(.secondary)
+                    Text("\(layer)").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(entry).foregroundStyle(.secondary)
             }
         }
         .font(.caption.monospaced())
+        .help(layer == 0 ? help : "Draws on layer \(layer), \(layerName). Off: on the page, the Apple's pixels")
     }
 
     /// On: the native runs in place of the original code (`ViewerModel.nativesOff`).

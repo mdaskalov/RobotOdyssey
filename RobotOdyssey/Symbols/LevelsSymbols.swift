@@ -232,6 +232,10 @@ nonisolated final class LevelsSymbols: GameSymbols, EngineSymbols, @unchecked Se
 
     /// The last call before the draw phase (`DrawPhase`).
     let playerInRobot = Routine(0xDD59)
+    /// While the player is in a robot (PLAYER_ROBOT_Q not $FF): a white
+    /// sprite above it (its X + 6, Y + 16), one of four frames from the
+    /// table at $8594, the next every 8 ticks (counter $8457, frame $8E94),
+    /// by a JMP to DRAW_SPRITE_COLOUR.
     let engDDD0 = Routine(0xDDD0)
     let robots4Update: Routine
     let crystals: Routine

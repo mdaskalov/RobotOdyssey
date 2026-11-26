@@ -69,8 +69,8 @@ between two kinds of change:
 > **Since 2026‑11‑23:** the Swift natives below (movement, input, the
 > robot drawing, PLAY_SOUNDS, the plots and lines) are removed: every
 > engine routine runs as the original 6502 code, its cycles the Apple's,
-> and the only engine natives are DRAW_TEXT (big text too), DRAW_SPRITE,
-> DRAW_ROBOTS and DRAW_ROBOT_INTERIOR, which say where the code draws (the
+> and the only engine natives are DRAW_TEXT (big text too), DRAW_SPRITE_COLOUR
+> and DRAW_ROBOTS (since 2026‑11‑26), which say where the code draws (the
 > native layer, below). `native_check`, `layer_check` and `robot_check`
 > are gone with them. The loader's natives stay. The rest of this section
 > describes the earlier design.
@@ -189,11 +189,32 @@ Apple's text pixels.
     (LINE_HIGH_TABLE's); the code then draws on layer 1. DRAW_BIG_TEXT
     ($A3E1) has no native of its own: DRAW_TEXT reaches it by a JMP
     ($A2F6), and natives fire on JSR only.
-  * DRAW_SPRITE_COLOUR ($9CC3), DRAW_SPRITE ($AF1F), DRAW_ROBOTS and
-    DRAW_ROBOT_INTERIOR of each engine (`Native.all(variant)`): the code
-    draws on layer 2. The objects, the robots and the levels' own code
-    call DRAW_SPRITE_COLOUR, which JMPs to DRAW_SPRITE; big text's letters
-    call DRAW_SPRITE.
+  * DRAW_SPRITE_COLOUR ($9CC3) and DRAW_ROBOTS of each engine
+    (`Native.all(variant)`): the code draws on layer 2. DRAW_SPRITE_COLOUR
+    (DRAW_SPRITE in colour X, then a JMP to DRAW_SPRITE, $9CCD) is what
+    every coloured sprite goes through: the objects (DRAW_ROOM_OBJECTS),
+    the robots' parts, the grab box, the levels' own sprites. No natives
+    (2026‑11‑26, the user's findings): DRAW_SPRITE ($AF1F), whose switch
+    changed nothing – the JMP doesn't fire it, and its one JSR in every
+    world ($A4A6) is big text's, inside DRAW_TEXT; and DRAW_ROBOT_INTERIOR,
+    which draws only sprites (the battery, the thrusters, the bumpers, the
+    periscope) through DRAW_SPRITE_COLOUR, none of them over a text.
+  * **Tail calls** (2026‑11‑26, the user's design): DRAW_SPRITE_COLOUR's
+    native fires on a JMP too (`Native.onJump`, Apple2Kit's
+    `addNative(onJump:)`, MOS6502's `jumpTraps`; natives are JSR-only by
+    default). Many routines draw their last sprite by `JMP
+    DRAW_SPRITE_COLOUR`, which a JSR native doesn't see: a sentry's head
+    (Level 1's L1_DRAW_SENTRY, its body by JSR), DRAW_GRAB_BOX ($A6F0),
+    ENG_DDD0's sprite over the robot the player is in ($DE0D), the
+    interior's last parts ($D7CD, $D82F) and the levels' own (Level 1
+    $1383 $189A $18AF; Level 2 $1064 $158F $15A4; Level 3 $1096 $929F
+    $92C5; Level 4 $16A2; Level 5 $137D $156B $15BD $9015; the toolkit
+    $0DC2). Until then they were on layer 0, under the texts. The stack
+    holds the caller's caller's return address there, where the routine's
+    RTS goes, so the native runs as after a JSR. Checked: all nine worlds,
+    60 ticks, natives on vs off: cycles and all 64K equal; over every
+    room's preview 64,365 bytes on layer 2, 61,563 JSR-only. No JMPs reach
+    DRAW_TEXT or DRAW_ROBOTS.
 
   A native called inside one of them (big text's letters, the robots'
   sprites) draws where it draws (`Apple2Machine.drawsOnLayer`): big text's
@@ -203,6 +224,25 @@ Apple's text pixels.
   the routine draws on layer 0, the Apple's pixels. From the next call.
   The other drawing routines (PLOT, the lines, the tiles) draw on layer 0
   where the code itself calls them.
+* **In the sidebar** (2026‑11‑26): each native's switch shows the layer it
+  draws on, the layers icon and its number (`Native.layer`; CHAR_OUT's
+  letters 1, among the texts), none for those that draw on layer 0 or
+  nowhere (the menu's natives, the intro's skip); its help is one line.
+  *Layers* lists 0 Page, 1 Texts, 2 Sprites (`PageLayers.all`), each with
+  an eye button (`ViewerModel.hiddenLayers`, not kept). A hidden layer
+  but 0 is drawn nowhere from the next page on: its natives run into
+  `.discard` (`Machine.discardedLayers`), so the page keeps what is under
+  them – the black their masks cleared is not there (it was, when the
+  image only left the layer's bytes out: memory has one byte an address,
+  the room's dots under a sprite gone). The code runs as ever: checked
+  2026‑11‑26, all nine worlds, 60 ticks each, layer 2 drawn and
+  discarded: cycles and memory outside the pages equal. The thumbnails
+  are without the layer too. Till the next page (paused: the next tick),
+  and for layer 0, the image leaves the layer out
+  (`PageLayers.screen(_:hiding:)`): a hidden layer's bytes keep only the
+  dots their code passed through; layer 0 hidden is black, also under the
+  others' passed dots and in the texts' bytes. The texts hidden, the
+  Mac's texts go.
 * **Reading and writing**: the code reads memory as ever – the page as the
   original finds it (DRAW_SPRITE keeps the dots around its shape, `AND`
   mask, `ORA` sprite) – and its writes go to memory, each byte then its

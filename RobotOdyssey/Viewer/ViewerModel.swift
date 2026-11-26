@@ -5,6 +5,8 @@ import MOS6502
 
 struct WorldGroup: Identifiable {
     let id: String
+    /// The storage disk the group's saved games are on (nil: a program disk's worlds).
+    var storageDisk: String? { id.hasPrefix("save:") ? String(id.dropFirst(5)) : nil }
     let title: String
     let worlds: [World]
     /// The program disk the worlds run with (saved games: the one they were read with).
@@ -32,7 +34,15 @@ final class ViewerModel {
     var selectedWorldID: World.ID? {
         didSet {
             if oldValue != selectedWorldID {
-                if !followingLoader { session += 1 }
+                if !keepingGame {
+                    // Chosen in the sidebar: the game stays where it is (`gameLoop`), without
+                    // Play, and goes on as it was left once its world is chosen again.
+                    if oldValue != nil, oldValue == playedWorldID { leaveGame() }
+                    let back = selectedWorldID != nil && selectedWorldID == playedWorldID ? gameLeft : nil
+                    playing = back?.playing ?? false
+                    session += 1
+                    if let back { selectedRoom = back.room }
+                }
                 thumbnails.removeAll()
                 selection = nil
                 if let w = selectedWorld, !w.isRoomUsed(selectedRoom) {
@@ -168,7 +178,8 @@ final class ViewerModel {
     var paused = false {
         didSet { showLive() }
     }
-    /// Play: the keyboard goes to the game and the view follows the player.
+    /// Play: the keyboard goes to the game and the view follows the player
+    /// (set by the toggles through `play`, in the game's world only).
     var playing = false {
         didSet {
             if playing { paused = false } else {
@@ -177,6 +188,69 @@ final class ViewerModel {
             }
             showLive()
         }
+    }
+    /// Play as the toolbar and the menu turn it on and off: only in the
+    /// game's world (`canPlay`).  The first Play starts the game, in the
+    /// selected world (Level 1 at launch).
+    var play: Bool {
+        get { playing }
+        set {
+            guard !newValue || canPlay else { return }
+            if newValue, playedWorldID == nil, let id = selectedWorldID {
+                playedWorldID = id
+                gameStartID = id
+                gameLoop = nil
+                session += 1                        // from the world's start-up state
+            }
+            playing = newValue
+        }
+    }
+    /// Play is possible: the selected world is the game's, or, with no game
+    /// yet, a world the game starts in (Level 1, the tutorials, the lab: the
+    /// menu's own worlds, not a later level or a saved game as the disk has
+    /// them – those are reached in the game, through its menus).
+    var canPlay: Bool {
+        guard let world = selectedWorld else { return false }
+        if let played = playedWorldID { return world.id == played }
+        return startsGame(world)
+    }
+    /// The world the game is in: where it started, then where the loader
+    /// took it (the next level, the menu's worlds, a saved game restored).
+    /// Choosing another world in the sidebar leaves it as it is, to go on
+    /// when its world is chosen again (`gameLoop`).
+    private(set) var playedWorldID: World.ID?
+    /// The world the game started in: Restart in the game's world starts it there again.
+    @ObservationIgnored private var gameStartID: World.ID?
+    /// The game's main loop, also while another world is shown.
+    @ObservationIgnored private var gameLoop: GameLoop?
+    /// The game as it was left for another world: the room shown, Play, the
+    /// rooms' thumbnails as last seen.
+    @ObservationIgnored private var gameLeft: (room: Int, playing: Bool, thumbnails: [Int: CGImage])?
+    /// The selected world changes with the game: the loader took it on, or Restart.
+    @ObservationIgnored private var keepingGame = false
+
+    /// `world` is one of the menu's worlds as the loader starts it: not a
+    /// level after the first (its state as the disk has it, not as the
+    /// game would arrive there) and not a saved game.
+    private func startsGame(_ world: World) -> Bool {
+        groups.contains { group in
+            GameCatalog.worlds.contains { $0.base == nil && world.id == "\(group.id)/\($0.id)" }
+        }
+    }
+
+    /// The game's world is left for another: how it was shown, kept for coming back.
+    private func leaveGame() {
+        var images = thumbnails.images
+        if let live = liveFrame, live.world == playedWorldID { images[live.room] = live.thumbnail ?? live.image }
+        gameLeft = (selectedRoom, playing, images)
+    }
+
+    /// No game any more: its world is gone (the disks closed or changed).
+    private func endGame() {
+        playedWorldID = nil
+        gameStartID = nil
+        gameLoop = nil
+        gameLeft = nil
     }
     /// In-between frames: what moves glides from one tick's page to the next
     /// (`GameLoop.inBetween`); off, the pages alone, as on the Apple.  Kept, on by default.
@@ -213,8 +287,8 @@ final class ViewerModel {
     /// The native routines switched off, by name, and the loader's intro
     /// skip (`Apple2Machine.switchedOff`): the original 6502 code runs there,
     /// from the running game's next instruction on.  A native that draws on
-    /// the native layer (`Native.Flags.drawsOnLayer3`) switched off: from
-    /// the next page drawn, its drawing stays the Apple's pixels.
+    /// a layer (`Native.layer`) switched off: from the next page drawn, its
+    /// drawing is on the page, the Apple's pixels.
     var nativesOff = Set(UserDefaults.standard.stringArray(forKey: "nativesOff") ?? []) {
         didSet {
             UserDefaults.standard.set(nativesOff.sorted(), forKey: "nativesOff")
@@ -222,12 +296,26 @@ final class ViewerModel {
             showLive()
         }
     }
-    /// Counts the games started (a world selected, Restart): the canvas's
-    /// task runs one (`runGame`), from the world's start-up state.  The
-    /// loader taking the game to another world selects that world, the game
-    /// going on (`followLoader`).
+    /// The canvas's layers left out (the sidebar's eye buttons), to see what
+    /// each holds; not kept.  From the next page drawn the natives of a
+    /// hidden layer but 0 draw nowhere (`Machine.discardedLayers`): the
+    /// page keeps what is under them, not the black their masks cleared,
+    /// the thumbnails without them too; the game runs as ever.  Till then,
+    /// and for layer 0, the frame shown leaves them out
+    /// (`PageLayers.screen(_:hiding:)`).
+    var hiddenLayers: Set<UInt8> = [] {
+        didSet {
+            loop?.loop.discardedLayers = hiddenLayers.subtracting([0])
+            liveSource = nil                        // the frame made again
+            showLive()
+        }
+    }
+    /// Counts the loops started (a world selected, Restart): the canvas's
+    /// task runs one (`runGame`), from the world's start-up state, or in the
+    /// game's world the game where it was left (`gameLoop`).  The loader
+    /// taking the game to another world selects that world, the game going
+    /// on (`followLoader`).
     private(set) var session = 0
-    @ObservationIgnored private var followingLoader = false
     /// The loader's screen while it runs (menu, saving...), in place of the
     /// room: the image (the page) and the texts over it (CHAR_OUT's
     /// letters), as `liveFrame`.
@@ -328,6 +416,7 @@ final class ViewerModel {
         startContents = nil
         messages = []
         ownCopies = []
+        endGame()
         selectedWorldID = nil
         Bookmarks.clear()
     }
@@ -442,6 +531,9 @@ final class ViewerModel {
         groups = newGroups
         startContents = nil
         messages = notes
+        if let played = playedWorldID, !groups.contains(where: { $0.worlds.contains { $0.id == played } }) {
+            endGame()
+        }
         if selectedWorld == nil {
             selectedWorldID = groups.first?.worlds.first?.id
         }
@@ -670,17 +762,33 @@ final class ViewerModel {
         soundPlayer.stop()
         thumbnails.removeAll()                      // the rooms as the world starts
         carried = nil
-        guard let world = selectedWorld, let game = gameScreen(world) else { return }
-        let drive = groups.first { $0.worlds.contains { $0.id == world.id } }.map {
-            DiskDrive(program: $0.disks, storage: storageDisk, inserted: world.engine == .levels ? .sideA : .sideB)
+        guard let world = selectedWorld else { return }
+        let loop: GameLoop
+        if world.id == playedWorldID, let kept = gameLoop {
+            // The game goes on as it was left, its rooms as last seen.
+            loop = kept
+            worldsLoaded = kept.worldsLoaded
+            for (room, image) in gameLeft?.thumbnails ?? [:] { thumbnails[room] = image }
+            gameLeft = nil
+        } else {
+            guard let game = gameScreen(world) else { return }
+            let drive = groups.first { $0.worlds.contains { $0.id == world.id } }.map {
+                DiskDrive(program: $0.disks, storage: storageDisk, inserted: world.engine == .levels ? .sideA : .sideB)
+            }
+            loop = game.loop(room: viewedRoom(world), drive: drive)
+            if world.id == playedWorldID { gameLoop = loop }
         }
-        let loop = game.loop(room: viewedRoom(world), drive: drive)
         loop.apple.switchedOff = nativesOff
+        loop.discardedLayers = hiddenLayers.subtracting([0])
         self.loop = (world.id, loop)
-        driveDisk = drive?.inserted
+        driveDisk = loop.drive?.inserted
         showLive()
         var last: CFTimeInterval?
         for await time in DisplayFrames.stream() {
+            // A frame that comes after Restart (or another world) cancelled this
+            // run belongs to the old game: its clock would set the new game's
+            // (`clockCycle`), which would then run all the old game's cycles at once.
+            guard !Task.isCancelled, self.loop?.loop === loop else { return }
             // At most 0.1 s per frame: a busy main thread slows the game down instead of skipping.
             let elapsed = min(max(time - (last ?? time), 0), 0.1)
             last = time
@@ -719,9 +827,10 @@ final class ViewerModel {
               let world = groups.lazy.flatMap(\.worlds).first(where: { $0.id == "\(set.versionName)/\(def.id)" })
         else { return }
         self.loop = (world.id, loop)
-        followingLoader = true
+        if loop === gameLoop { playedWorldID = world.id }
+        keepingGame = true
         selectedWorldID = world.id
-        followingLoader = false
+        keepingGame = false
     }
 
     /// What the game wrote on the storage disk: kept in the app's folder
@@ -808,8 +917,42 @@ final class ViewerModel {
         }
     }
 
+    /// Restart in the game's world starts a new game where the game started
+    /// (`gameStartID`, Level 1 at launch): the world it is in now as the disk
+    /// has it would not be the game.  Elsewhere the world shown starts again.
     func restartGame() {
+        if restartsGame, let start = gameStartID {
+            gameLoop = nil
+            playedWorldID = start
+            keepingGame = true
+            selectedWorldID = start
+            keepingGame = false
+        }
         session += 1
+    }
+
+    /// Restart as the toolbar and the menu ask for it: a new game asks first
+    /// (`confirmingNewGame`), the game played so far would be lost.
+    func requestRestart() {
+        if restartsGame { confirmingNewGame = true } else { restartGame() }
+    }
+
+    /// The new game's confirmation is shown (`requestRestart`).
+    var confirmingNewGame = false
+
+    /// The world the game is in now, by name.
+    var playedWorldName: String? {
+        groups.lazy.flatMap(\.worlds).first { $0.id == self.playedWorldID }?.name
+    }
+
+    /// Restart starts a new game (`restartGame`).
+    var restartsGame: Bool {
+        selectedWorldID != nil && selectedWorldID == playedWorldID
+    }
+
+    /// The world Restart starts a new game in.
+    var gameStartName: String? {
+        groups.lazy.flatMap(\.worlds).first { $0.id == self.gameStartID }?.name
     }
 
     /// A key down on the Apple's keyboard (Play), `key` the Mac's, until
@@ -1066,10 +1209,13 @@ final class ViewerModel {
     /// `frame` as the canvas shows it (`PageLayers.shown`): the page with
     /// the layers under the texts as the image, and over it the texts and
     /// the sprites' layer.
+    /// The layers in `hiddenLayers` left out.
     private func images(_ frame: PageFrame) -> (CGImage, NativeDrawing)? {
-        let images = Screen.images(frame.screen, groups: PageLayers.shown, style: mode)
+        let screen = PageLayers.screen(frame.screen, hiding: hiddenLayers)
+        let images = Screen.images(screen, groups: PageLayers.shown, style: mode)
         guard let page = images[0]?.image else { return nil }
-        return (page, NativeDrawing(texts: frame.texts, page: images[1]))
+        let texts = hiddenLayers.contains(PageLayers.textLayer) ? [] : frame.texts
+        return (page, NativeDrawing(texts: texts, page: images[1]))
     }
 
     /// The thumbnail of `screen`, made again only when it changed.
@@ -1171,6 +1317,22 @@ enum StorageDisks {
             .appending(path: "Storage Disks", directoryHint: .isDirectory)
     }
 
+    #if os(macOS)
+    /// The folder in the Finder, `name` (a storage disk's) selected if the
+    /// game wrote it; the folder made if there is none yet.
+    static func show(_ name: String? = nil) {
+        guard let folder else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let chosen = files.filter { $0.lastPathComponent == name }
+        if !(chosen.isEmpty ? files : chosen).isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting(chosen.isEmpty ? files : chosen)
+        } else {
+            NSWorkspace.shared.open(folder)
+        }
+    }
+    #endif
+
     static func keep(_ disk: DiskImage) throws {
         guard let folder else { throw CocoaError(.fileNoSuchFile) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1228,5 +1390,12 @@ final class RoomThumbnails {
 
     func removeAll() {
         for slot in slots where slot.image != nil { slot.image = nil }
+    }
+
+    /// The thumbnails there are, by room.
+    var images: [Int: CGImage] {
+        var images: [Int: CGImage] = [:]
+        for (room, slot) in slots.enumerated() { images[room] = slot.image }
+        return images
     }
 }
