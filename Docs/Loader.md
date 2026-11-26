@@ -147,6 +147,54 @@ once more, and the objects and engine variables are as the player left them.
 A world chosen in the menu keeps the menu's pictures where its own files
 don't reach ($8ED9‑$8EEF for Level 1).
 
+## Version 2.0
+
+v2.0's loader is another program (DiskLayout.md, *Version 2.0*): its own
+boot sector, boot stage 2 scanning the slots for ProDOS block devices, a
+loader that reads 512-byte blocks through a ProDOS Disk II driver, three
+sides. `Loader.install` puts in v2.0's natives when the drive's disks are
+v2.0 (`Loader20Symbols`):
+
+| Where | What |
+|---|---|
+| $C600 (boot ROM) | track 0's physical sector 0 to $0800, the ROM's zero page; the boot sector's own code runs (a storage disk in the drive: side A goes in) |
+| $C65C (the ROM's sector read) | the sectors the boot sector asks for, to the page in $26/$27, then on at $0801 |
+| $5F00 (BOOT2_SCAN) | the units as the slot scan leaves them on an Apple with the drive's Disk II in slot 6 (the machine has no Disk II ROM for it to find): $E0 the boot unit, $E1 slot 6 drive 1 again, no drive 2; then BOOT2_LOAD |
+| $52C8 (Disk II driver) | status, read, write, format of a block on the drive's disk at once (`DiskDrive.read/write(block:)`), the driver's errors ($27 I/O error, also for a unit other than slot 6 drive 1; $28 drive 2, $2B write-protected, $2F no disk) |
+| $5A00 (FORMATTER, where the loader loaded it) | formats the storage disk at once (the save prompt's *C*), as v1's RWTS does |
+| $6205 (MENU_COPY_CHECK) | returns with the carry set: passed |
+| $FB1E (the monitor's PREAD), from the menu | paddle X's count from the game port, to the cycle as the monitor's loop counts: the menu's joystick test |
+| $4CAA (AWAIT_SIDE) | the disk WANTED_SIDE names goes in (0-2 the sides, $11 a storage disk) |
+| $457A (`JSR MENU_TITLE`: PLAY_INTRO) | stepped over, as in v1 (switchable) |
+
+Every world starts through START_WORLD at $45B5 (`GameLoop` follows it
+there); `Loader.world` tells which by WORLD_INDEX, the levels by their
+code. The loader prints with its own CHAR_OUT at $0300 (the text routines
+boot stage 1 copies there): like v1's, a traced native puts its letters
+on the texts' layer (`Loader.charOutLetter20`, the same switch, CHAR_OUT),
+v1's rules but with the whole screen for its window and an underline for
+its cursor; CLEAR_SCREEN ($48F2) empties page 1's texts.
+
+The storage disk is v2.0's own format (DiskLayout.md, *Version 2.0*): the
+drive gets the loaded v2.0 storage disk named `save-2.0.dsk`, else the
+first one, else makes `save-2.0.dsk` as the loader makes one (blocks 0-2:
+its boot code with side $11, spaces). The loader reads it through unit $E1,
+the drive itself (the slot scan's second entry). *C* formats it, after the
+warning. What the game writes is kept as for v1 (`StorageDisks`), and its
+saved games are read again: `WorldBuilder20.savedGames` restores each used
+slot as the loader does from the menu – side A booted, TEXT_INIT, then the
+loader's RESTORE_SLOT ($448F) with the slot's letter, to WORLD_START (RETURN
+where it asks for the program disk). The lab's games need side B.
+
+`WorldBuilder20` builds v2.0's worlds the same way: side A boots to the
+loader once, then each world is loaded by the loader's code from
+START_CHOSEN_WORLD ($4563, WORLD_INDEX set) to WORLD_START, levels 2-5 from
+the level before after its exit code, from NEXT_LEVEL_REQUEST ($409B). Level
+1 so loaded equals what the real Disk II emulation of the `.woz` loads
+through the menu (`Data/ro_boot.sh`) in its code, world and engine; the
+language card differs only in chips 4-7's unused bytes (the title's
+leftovers).
+
 ## Checked
 
 `Data/loader_check.sh` drives the original loader headless (v1.1 4am crack
@@ -160,3 +208,16 @@ the random generator where the restore found it) but for the loader's own
 bytes (SLOTS_USED, BOOT_CHECK_RESULT, the boot sector at $0800,
 COPY_PROTECTION_OK's low bits), bank 1 included; *C* makes a new storage
 disk holding just the new game, the rest of it a blank storage disk's.
+
+`Data/loader_check20.sh` does it for v2.0 (the three sides): every world
+built; levels 1-4 run their exit code and the next level arrives (through
+the reboot, boot stage 1 skipping the scan) and runs; from Level 1's menu
+(Esc Esc) each of the ten menu entries chosen with Space starts the world
+it names (the Preview included), which runs; the save's prompts' letters
+are on the texts' layer, none with CHAR_OUT switched off; Level 1 saves
+(Esc S) on a new storage disk and the slot read back (`savedGames`) holds
+the world exactly as it was at the exit; the saved game restored from the
+menu (Robotropolis, O, A), after its first tick, equals `WorldBuilder20`'s
+saved game after its first but for COPY_PROTECTION_OK's low bits, bank 1
+included; *C* makes a new storage disk holding just the new game, the rest
+of it a blank storage disk's.

@@ -404,7 +404,7 @@ struct LoaderCheck {
     /// Checks the loader's screen against its layers; returns the letters on layer 3.
     static func loaderTexts(_ session: Session, _ name: String, off: Bool) -> Int {
         let frame = session.loop.shownFrame()
-        let page = frame.page.bytes, kept = session.loop.shownLetterCells()
+        let page = frame.screen.bytes, kept = session.loop.shownLetterCells()
         let mem = session.loop.memory
         let font = LoaderSymbols.address(\.charFont)
         func glyph(_ code: UInt8) -> [UInt8] { Array(mem[font + 8 * Int(code - 0xA0) ..< font + 8 * Int(code - 0xA0) + 8]) }

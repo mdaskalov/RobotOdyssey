@@ -36,6 +36,38 @@ nonisolated struct DiskImage {
         n / 16 * 4096 + trackPageOrder[n % 16] * 256
     }
 
+    /// Physical sector → the image's sector (DOS order).
+    static let dosOrder = [0x0, 0x7, 0xE, 0x6, 0xD, 0x5, 0xC, 0x4, 0xB, 0x3, 0xA, 0x2, 0x9, 0x1, 0x8, 0xF]
+
+    /// v2.0's loader reads 512-byte ProDOS blocks: block n is track n / 8,
+    /// two physical sectors by n % 8 (Docs/DiskLayout.md, *Version 2.0*).
+    static let blockSectors = [(0x0, 0x2), (0x4, 0x6), (0x8, 0xA), (0xC, 0xE), (0x1, 0x3), (0x5, 0x7), (0x9, 0xB), (0xD, 0xF)]
+    static let blocks = 35 * 8
+
+    /// Where block `n`'s two halves are in the image.
+    static func offsets(block n: Int) -> [Int] {
+        let (a, b) = blockSectors[n % 8]
+        return [a, b].map { n / 8 * 4096 + dosOrder[$0] * 256 }
+    }
+
+    /// Physical sector `sector` of track 0, as the boot ROM reads it.
+    func bootSector(_ sector: Int) -> ArraySlice<UInt8> {
+        let offset = DiskImage.dosOrder[sector & 15] * 256
+        return data[offset ..< offset + 256]
+    }
+
+    /// `length` bytes from block `first` on, as v2.0's loader loads a file.
+    func read(block first: Int, length: Int) -> [UInt8] {
+        var out: [UInt8] = []
+        out.reserveCapacity(length + 512)
+        var n = first
+        while out.count < length {
+            for offset in DiskImage.offsets(block: n) { out += data[offset ..< offset + 256] }
+            n += 1
+        }
+        return Array(out.prefix(length))
+    }
+
     func page(_ n: Int) -> ArraySlice<UInt8> {
         let offset = DiskImage.offset(page: n)
         return data[offset ..< offset + 256]

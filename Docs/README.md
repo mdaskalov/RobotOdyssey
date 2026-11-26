@@ -29,7 +29,10 @@ faithful Swift version.
   speed (4‑7 ticks/s, paced by CPU cycles at 1.0205 MHz): robots, circuits
   and the worlds' own code animate. Any room can be watched. With *Play*
   the keyboard goes to the game (I J K M or the arrow keys, space, `?`,
-  Esc…) and the view follows the player. Each tick's page is on screen as
+  Esc…) and the view follows the player. Each version's disks have a game
+  of their own, started in its Level 1 (or another of the menu's worlds)
+  and kept while another is played; at launch Level 1 of the newest
+  version is selected (2.0, then 1.1, then 1.0). Each tick's page is on screen as
   the tick starts (a tick earlier than on the Apple). (*Smooth*, the
   in‑between frames, is gone on branch `layers`.)
 * **The loader runs** (Loader.md): where a world hands back to it, the
@@ -219,7 +222,16 @@ chip is burned), so it comes in two stages:
 - [x] object motion: moving across rooms, walls, screen edges
 - [ ] player: grabbing, entering robots, remote control/solder pen
 - [ ] level scripts: what each world's $0803/$8EF0 code does
-- [ ] v2.0 disks (other loader and engine layout)
+- [x] v2.0 disks (other loader and engine layout): its loader runs with
+      natives of its own (Loader.md, *Version 2.0*), its worlds built by
+      running the loader's scripts (`WorldBuilder20`), its engines' symbols
+      carried over from v1.1 (`Data/ro_port20.py`); 13 of its 14 worlds run,
+      natives included; its storage disk (`save-2.0.dsk`): saving, *C*,
+      restoring from the menu, its saved games in the sidebar
+      (`WorldBuilder20.savedGames`, the loader's restore); the loader's
+      texts on the texts' layer. Not yet: Robotropolis Preview (no main
+      loop: a demo engine of its own); chips on a v2.0 storage disk run
+      through the loader's own code but aren't checked
 
 **Phase 3 – port the game logic**
 - [x] `Machine`: original code on `CPU6502` with language card banks, soft
@@ -255,8 +267,9 @@ dropping them on the window; storage disks with saved games can be added.
 The app remembers the disks (macOS). At launch it first loads the storage
 disks the game wrote (the app's copies, Loader.md), then every `.dsk` in
 `RobotOdyssey/Resources/` (bundled with the app, ignored by git – locally
-`diskA.dsk`/`diskB.dsk` = the 4am crack of v1.1, side A/B, and `save.dsk`, a
-storage disk with two saved games), then the remembered disks; a storage disk
+`diskA/B/C-2.0.dsk`, v2.0's sides made by `Data/ro_woz.py`; v1.1's
+`diskA-1.1.dsk`/`diskB-1.1.dsk`, the 4am crack, are opened from the disk
+folder), then the remembered disks; a storage disk
 of a name already loaded is left out. Each
 version keeps one side A and one side B: the first one loaded wins, later
 sides of the same version are ignored (listed under *Notes*). Without disks

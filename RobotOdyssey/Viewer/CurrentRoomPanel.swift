@@ -76,15 +76,15 @@ struct Sidebar: View {
         }
     }
 
-    /// A world as a line; the game's marked: the one world Play is in.
+    /// A world as a line; a game's marked: the world Play is in, one per version.
     private func worldLine(_ world: World) -> some View {
         HStack {
             Label(world.name, systemImage: world.kind.systemImage)
-            if world.id == model.playedWorldID {
+            if model.isGameWorld(world.id) {
                 Spacer()
                 Image(systemName: "gamecontroller")
                     .foregroundStyle(.secondary)
-                    .help("The game: Play is in this world. Other worlds chosen here are only shown; "
+                    .help("The version's game: Play is in this world. Its other worlds chosen here are only shown; "
                           + "the game goes on as it was left when this one is chosen again")
             }
         }
@@ -271,13 +271,17 @@ struct Sidebar: View {
                     .help("Its code differs from the version's: it draws on the page")
             }
             Text("Loader").font(.caption).foregroundStyle(.secondary)
-            nativeSwitch(Loader.skipIntro, String(format: "$%04X", LoaderSymbols.address(\.playIntro)),
+            // v2.0's loader has its own addresses, and no menu natives.
+            let v20 = world.version == .v2_0
+            nativeSwitch(Loader.skipIntro, String(format: "$%04X", v20 ? Loader20Symbols.address(\.playIntro) : LoaderSymbols.address(\.playIntro)),
                          help: "Skips Robotropolis' intro. Off: it plays (about 25 s)")
             // Its letters go among the texts (its cells black in memory).
-            nativeSwitch(Loader.charOutName, String(format: "$%04X", Loader.charOutEntry), layer: PageLayers.textLayer)
-            ForEach(Loader.menuNatives, id: \.name) { native in
-                nativeSwitch(native.name, String(format: "$%04X", native.entry),
-                             help: "Draws the menu and the intro in Swift, at once. Off: the 6502 code draws")
+            nativeSwitch(Loader.charOutName, String(format: "$%04X", v20 ? Loader.charOutEntry20 : Loader.charOutEntry), layer: PageLayers.textLayer)
+            if !v20 {
+                ForEach(Loader.menuNatives, id: \.name) { native in
+                    nativeSwitch(native.name, String(format: "$%04X", native.entry),
+                                 help: "Draws the menu and the intro in Swift, at once. Off: the 6502 code draws")
+                }
             }
         }
     }

@@ -36,6 +36,9 @@ struct SymbolTool {
             ("RobotOdyssey_v1.0.sym", "game symbols, the Robotropolis levels v1.0", Variant(engine: .levels, version: .v1_0), true),
             ("RobotOdysseyKit.sym", "game symbols, Robot Anatomy and Toolkit", Variant(engine: .kit, version: .v1_1), false),
             ("RobotOdysseyLab.sym", "game symbols, the Innovation Lab and its tutorial", Variant(engine: .lab, version: .v1_1), false),
+            ("RobotOdyssey_v2.0.sym", "game symbols, the Robotropolis levels v2.0", Variant(engine: .levels, version: .v2_0), false),
+            ("RobotOdysseyKit_v2.0.sym", "game symbols, the training worlds v2.0", Variant(engine: .kit, version: .v2_0), false),
+            ("RobotOdysseyLab_v2.0.sym", "game symbols, the Innovation Lab and Chip Design v2.0", Variant(engine: .lab, version: .v2_0), false),
         ]
         for (name, title, variant, withLevel1) in files {
             var file = SymbolFile(comments: comments(title))
@@ -45,6 +48,8 @@ struct SymbolTool {
         }
         let loader = SymbolFile(LoaderSymbols.map, comments: comments("boot/menu loader symbols, v1.0 and v1.1"))
         try write(loader, "RobotOdysseyLoader.sym", to: dir)
+        let loader20 = SymbolFile(Loader20Symbols.map, comments: comments("boot/menu loader symbols, v2.0"))
+        try write(loader20, "RobotOdysseyLoader_v2.0.sym", to: dir)
     }
 
     static func comments(_ title: String) -> [String] {
@@ -66,7 +71,11 @@ struct SymbolTool {
             let d = try DiskImage(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
             guard case .programSide(let side, let version) = d.role else { continue }
             var set = sets[version?.rawValue ?? "1.x"] ?? DiskSet(version: version)
-            if side == .a { set.sideA = d } else { set.sideB = d }
+            switch side {
+            case .a: set.sideA = d
+            case .b: set.sideB = d
+            case .c: set.sideC = d
+            }
             sets[set.versionName] = set
         }
         for (_, set) in sets.sorted(by: { $0.key < $1.key }) {

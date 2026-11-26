@@ -6,6 +6,8 @@ import MOS6502
 /// 64K with the loader's symbols by name (`m.pictureRow`, `m.tileBank`,
 /// `m.lineLow[y]`); addresses wrap at 64K like the 6502's.
 typealias LoaderRAM = Apple2Kit.RAM<LoaderSymbols>
+/// v2.0's loader's (`Loader20Symbols`).
+typealias Loader20RAM = Apple2Kit.RAM<Loader20Symbols>
 
 /// The menu program's drawing as natives (Docs/Loader.md): DRAW_PICTURE
 /// (op 00) and XOR_BLOCK (op 06) of its bytecode interpreter, which the title
@@ -207,6 +209,10 @@ nonisolated final class Fingerprint {
 
     init(_ routine: KeyPath<LoaderSymbols, Routine>) {
         code = LoaderSymbols.map[keyPath: routine].code!
+    }
+
+    init(_ routine: KeyPath<Loader20Symbols, Routine>) {
+        code = Loader20Symbols.map[keyPath: routine].code!
     }
 
     func matches(_ mem: [UInt8]) -> Bool {

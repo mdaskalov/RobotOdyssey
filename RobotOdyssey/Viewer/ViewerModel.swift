@@ -35,10 +35,10 @@ final class ViewerModel {
         didSet {
             if oldValue != selectedWorldID {
                 if !keepingGame {
-                    // Chosen in the sidebar: the game stays where it is (`gameLoop`), without
+                    // Chosen in the sidebar: a game stays where it is (`Game.loop`), without
                     // Play, and goes on as it was left once its world is chosen again.
-                    if oldValue != nil, oldValue == playedWorldID { leaveGame() }
-                    let back = selectedWorldID != nil && selectedWorldID == playedWorldID ? gameLeft : nil
+                    if let key = oldValue.flatMap(game(in:)) { leaveGame(key) }
+                    let back = selectedWorldID.flatMap(game(in:)).flatMap { games[$0]?.left }
                     playing = back?.playing ?? false
                     session += 1
                     if let back { selectedRoom = back.room }
@@ -189,68 +189,88 @@ final class ViewerModel {
             showLive()
         }
     }
-    /// Play as the toolbar and the menu turn it on and off: only in the
-    /// game's world (`canPlay`).  The first Play starts the game, in the
-    /// selected world (Level 1 at launch).
+    /// Play as the toolbar and the menu turn it on and off: only in a
+    /// game's world (`canPlay`).  The first Play in a version starts its
+    /// game, in the selected world (Level 1 of the first version at launch).
     var play: Bool {
         get { playing }
         set {
             guard !newValue || canPlay else { return }
-            if newValue, playedWorldID == nil, let id = selectedWorldID {
-                playedWorldID = id
-                gameStartID = id
-                gameLoop = nil
+            if newValue, let id = selectedWorldID, game(in: id) == nil, let key = version(of: id) {
+                games[key] = Game(world: id, start: id)
                 session += 1                        // from the world's start-up state
             }
             playing = newValue
         }
     }
-    /// Play is possible: the selected world is the game's, or, with no game
-    /// yet, a world the game starts in (Level 1, the tutorials, the lab: the
-    /// menu's own worlds, not a later level or a saved game as the disk has
-    /// them – those are reached in the game, through its menus).
+    /// Play is possible: the selected world is its version's game's, or,
+    /// with no game in the version yet, a world the game starts in (Level 1,
+    /// the tutorials, the lab: the menu's own worlds, not a later level or a
+    /// saved game as the disk has them – those are reached in the game,
+    /// through its menus).
     var canPlay: Bool {
         guard let world = selectedWorld else { return false }
-        if let played = playedWorldID { return world.id == played }
+        if game(in: world.id) != nil { return true }
+        guard let key = version(of: world.id), games[key] == nil else { return false }
         return startsGame(world)
     }
-    /// The world the game is in: where it started, then where the loader
-    /// took it (the next level, the menu's worlds, a saved game restored).
-    /// Choosing another world in the sidebar leaves it as it is, to go on
-    /// when its world is chosen again (`gameLoop`).
-    private(set) var playedWorldID: World.ID?
-    /// The world the game started in: Restart in the game's world starts it there again.
-    @ObservationIgnored private var gameStartID: World.ID?
-    /// The game's main loop, also while another world is shown.
-    @ObservationIgnored private var gameLoop: GameLoop?
-    /// The game as it was left for another world: the room shown, Play, the
-    /// rooms' thumbnails as last seen.
-    @ObservationIgnored private var gameLeft: (room: Int, playing: Bool, thumbnails: [Int: CGImage])?
+
+    /// A game: where it is, where it started, its main loop.
+    private struct Game {
+        /// The world the game is in: where it started, then where the loader
+        /// took it (the next level, the menu's worlds, a saved game restored).
+        var world: World.ID
+        /// The world it started in: Restart in the game's world starts it there again.
+        let start: World.ID
+        /// The game's main loop, also while another world is shown (nil: to start).
+        var loop: GameLoop?
+        /// The game as it was left for another world: the room shown, Play,
+        /// the rooms' thumbnails as last seen.
+        var left: (room: Int, playing: Bool, thumbnails: [Int: CGImage])?
+    }
+    /// The games, one per version, by the version's group (`WorldGroup.id`):
+    /// each version's disks have a game of their own.  Choosing another
+    /// world in the sidebar leaves a game as it is, to go on when its world
+    /// is chosen again.
+    private var games: [String: Game] = [:]
     /// The selected world changes with the game: the loader took it on, or Restart.
     @ObservationIgnored private var keepingGame = false
+
+    /// The version (its group) of the game in `world`; nil: no game is there.
+    private func game(in world: World.ID) -> String? {
+        games.first { $0.value.world == world }?.key
+    }
+
+    /// `world` is a game's: the sidebar marks it.
+    func isGameWorld(_ world: World.ID) -> Bool { game(in: world) != nil }
+
+    /// The version (its group) whose game a game started in `world` is: the
+    /// program disk's group of the world.
+    private func version(of world: World.ID) -> String? {
+        groups.first { $0.storageDisk == nil && $0.worlds.contains { $0.id == world } }?.id
+    }
 
     /// `world` is one of the menu's worlds as the loader starts it: not a
     /// level after the first (its state as the disk has it, not as the
     /// game would arrive there) and not a saved game.
     private func startsGame(_ world: World) -> Bool {
         groups.contains { group in
-            GameCatalog.worlds.contains { $0.base == nil && world.id == "\(group.id)/\($0.id)" }
+            guard group.storageDisk == nil else { return false }
+            let defs = group.disks.version == .v2_0 ? Catalog20.worlds.map(\.def) : GameCatalog.worlds
+            return defs.contains { $0.base == nil && world.id == "\(group.id)/\($0.id)" }
         }
     }
 
-    /// The game's world is left for another: how it was shown, kept for coming back.
-    private func leaveGame() {
+    /// A game's world is left for another: how it was shown, kept for coming back.
+    private func leaveGame(_ key: String) {
         var images = thumbnails.images
-        if let live = liveFrame, live.world == playedWorldID { images[live.room] = live.thumbnail ?? live.image }
-        gameLeft = (selectedRoom, playing, images)
+        if let live = liveFrame, live.world == games[key]?.world { images[live.room] = live.thumbnail ?? live.image }
+        games[key]?.left = (selectedRoom, playing, images)
     }
 
-    /// No game any more: its world is gone (the disks closed or changed).
-    private func endGame() {
-        playedWorldID = nil
-        gameStartID = nil
-        gameLoop = nil
-        gameLeft = nil
+    /// The games whose world is gone (the disks closed or changed) end.
+    private func endGames() {
+        games = games.filter { _, game in groups.contains { $0.worlds.contains { $0.id == game.world } } }
     }
     /// In-between frames: what moves glides from one tick's page to the next
     /// (`GameLoop.inBetween`); off, the pages alone, as on the Apple.  Kept, on by default.
@@ -312,7 +332,7 @@ final class ViewerModel {
     }
     /// Counts the loops started (a world selected, Restart): the canvas's
     /// task runs one (`runGame`), from the world's start-up state, or in the
-    /// game's world the game where it was left (`gameLoop`).  The loader
+    /// game's world the game where it was left (`Game.loop`).  The loader
     /// taking the game to another world selects that world, the game going
     /// on (`followLoader`).
     private(set) var session = 0
@@ -416,7 +436,7 @@ final class ViewerModel {
         startContents = nil
         messages = []
         ownCopies = []
-        endGame()
+        games = [:]
         selectedWorldID = nil
         Bookmarks.clear()
     }
@@ -454,7 +474,7 @@ final class ViewerModel {
             let role = d.role
             if case .programSide = role, let first = disks.first(where: { $0.role == role }) {
                 ignored.append("\(d.name) (\(first.name) loaded first)")
-            } else if role == .storage, disks.contains(where: { $0.role == .storage && $0.name == d.name }) {
+            } else if role == .storage || role == .storage20, disks.contains(where: { $0.role == role && $0.name == d.name }) {
                 if !ownCopies.contains(d.name) { ignored.append("\(d.name) (a storage disk of that name loaded first)") }
             } else {
                 disks.append(d)
@@ -493,36 +513,53 @@ final class ViewerModel {
         var notes = extraMessages
         var sets: [String: DiskSet] = [:]
         var storage: [DiskImage] = []
+        var storage20: [DiskImage] = []
         for d in disks {
             switch d.role {
             case .programSide(let side, let version):
                 var set = sets[version?.rawValue ?? "1.x"] ?? DiskSet(version: version)
-                if side == .a { set.sideA = d } else { set.sideB = d }
+                switch side {
+                case .a: set.sideA = d
+                case .b: set.sideB = d
+                case .c: set.sideC = d
+                }
                 sets[set.versionName] = set
             case .storage:
                 storage.append(d)
+            case .storage20:
+                storage20.append(d)
             case .unknown:
-                notes.append("\(d.name): not recognized (only Robot Odyssey I v1.0/v1.1 is supported so far).")
+                notes.append("\(d.name): not recognized (only Robot Odyssey I v1.0, v1.1 and v2.0 are supported so far).")
             }
         }
         var newGroups: [WorldGroup] = []
-        let ordered = sets.sorted { $0.key > $1.key }
+        // By version, the newest first (the world selected at launch is its
+        // Level 1): 2.0, 1.1, 1.0, then disks of a version not recognized.
+        let ordered = sets.sorted { ($0.value.version?.rawValue ?? "") > ($1.value.version?.rawValue ?? "") }
         for (key, set) in ordered {
             let (worlds, errors) = WorldBuilder(disks: set).buildAll(idPrefix: "\(key)/")
             notes += errors
             notes += codeNotes(set, worlds)
-            if set.sideA == nil { notes.append("\(set.title): side A missing – Robotropolis levels unavailable.") }
-            if set.sideB == nil { notes.append("\(set.title): side B missing – tutorials and lab unavailable.") }
+            if set.version == .v2_0 {
+                if set.sideA == nil { notes.append("\(set.title): side A missing – its loader loads every world.") }
+                if set.sideB == nil { notes.append("\(set.title): side B missing – the Preview, the Lab and Chip Design unavailable.") }
+                if set.sideC == nil { notes.append("\(set.title): side C missing – the training worlds unavailable.") }
+            } else {
+                if set.sideA == nil { notes.append("\(set.title): side A missing – Robotropolis levels unavailable.") }
+                if set.sideB == nil { notes.append("\(set.title): side B missing – tutorials and lab unavailable.") }
+            }
             newGroups.append(WorldGroup(id: key, title: set.title, worlds: worlds, disks: set))
         }
-        if let set = savedGamesDisks(ordered.map(\.value)) {
-            for disk in storage {
+        for (version, disksOfVersion) in [(Version.v1_1, storage), (.v2_0, storage20)] where !disksOfVersion.isEmpty {
+            guard let set = savedGamesDisks(ordered.map(\.value), version: version) else {
+                notes.append("Open the program disk (v\(version == .v2_0 ? "2.0" : "1.x")) too, to view saved games.")
+                continue
+            }
+            for disk in disksOfVersion {
                 let group = savedGames(on: disk, set)
                 newGroups.append(group)
                 if group.worlds.isEmpty { notes.append("\(disk.name): storage disk without saved games.") }
             }
-        } else if !storage.isEmpty {
-            notes.append("Open the program disk too, to view saved games.")
         }
         gameScreens = [:]
         startThumbnails = nil
@@ -531,18 +568,18 @@ final class ViewerModel {
         groups = newGroups
         startContents = nil
         messages = notes
-        if let played = playedWorldID, !groups.contains(where: { $0.worlds.contains { $0.id == played } }) {
-            endGame()
-        }
+        endGames()
         if selectedWorld == nil {
             selectedWorldID = groups.first?.worlds.first?.id
         }
     }
 
-    /// The program disk the saved games are read with: both sides if a
-    /// version has them (the lab's games need side B), else side A.
-    private func savedGamesDisks(_ sets: [DiskSet]) -> DiskSet? {
-        sets.first { $0.sideA != nil && $0.sideB != nil } ?? sets.first { $0.sideA != nil }
+    /// The program disk the saved games of a storage disk for `version`
+    /// (v1.x's or v2.0's format) are read with: both sides if a version has
+    /// them (the lab's games need side B), else side A.
+    private func savedGamesDisks(_ sets: [DiskSet], version: Version) -> DiskSet? {
+        let of = sets.filter { version == .v2_0 ? $0.version == .v2_0 : $0.version?.isV1 ?? true }
+        return of.first { $0.sideA != nil && $0.sideB != nil } ?? of.first { $0.sideA != nil }
     }
 
     private func savedGames(on disk: DiskImage, _ set: DiskSet) -> WorldGroup {
@@ -552,9 +589,9 @@ final class ViewerModel {
 
     /// The storage disk the drive gets: save.dsk if loaded, else the first
     /// one loaded; nil: the drive makes save.dsk once the game asks for it.
-    private var storageDisk: DiskImage? {
-        let storage = disks.filter { $0.role == .storage }
-        return storage.first { $0.name.lowercased() == DiskDrive.storageName } ?? storage.first
+    private func storageDisk(for version: Version?) -> DiskImage? {
+        let storage = disks.filter { $0.role == (version == .v2_0 ? .storage20 : .storage) }
+        return storage.first { $0.name.lowercased() == DiskDrive.storageName(for: version) } ?? storage.first
     }
 
     // MARK: navigation
@@ -764,19 +801,20 @@ final class ViewerModel {
         carried = nil
         guard let world = selectedWorld else { return }
         let loop: GameLoop
-        if world.id == playedWorldID, let kept = gameLoop {
+        let key = game(in: world.id)
+        if let key, let kept = games[key]?.loop {
             // The game goes on as it was left, its rooms as last seen.
             loop = kept
             worldsLoaded = kept.worldsLoaded
-            for (room, image) in gameLeft?.thumbnails ?? [:] { thumbnails[room] = image }
-            gameLeft = nil
+            for (room, image) in games[key]?.left?.thumbnails ?? [:] { thumbnails[room] = image }
+            games[key]?.left = nil
         } else {
             guard let game = gameScreen(world) else { return }
             let drive = groups.first { $0.worlds.contains { $0.id == world.id } }.map {
-                DiskDrive(program: $0.disks, storage: storageDisk, inserted: world.engine == .levels ? .sideA : .sideB)
+                DiskDrive(program: $0.disks, storage: storageDisk(for: $0.disks.version), inserted: DiskDrive.Disk(world.side))
             }
             loop = game.loop(room: viewedRoom(world), drive: drive)
-            if world.id == playedWorldID { gameLoop = loop }
+            if let key { games[key]?.loop = loop }
         }
         loop.apple.switchedOff = nativesOff
         loop.discardedLayers = hiddenLayers.subtracting([0])
@@ -827,7 +865,7 @@ final class ViewerModel {
               let world = groups.lazy.flatMap(\.worlds).first(where: { $0.id == "\(set.versionName)/\(def.id)" })
         else { return }
         self.loop = (world.id, loop)
-        if loop === gameLoop { playedWorldID = world.id }
+        if let key = games.first(where: { $0.value.loop === loop })?.key { games[key]?.world = world.id }
         keepingGame = true
         selectedWorldID = world.id
         keepingGame = false
@@ -843,7 +881,7 @@ final class ViewerModel {
         } catch {
             messages.append("\(disk.name) could not be kept: \(error.localizedDescription)")
         }
-        if let i = disks.firstIndex(where: { $0.role == .storage && $0.name == disk.name }) {
+        if let i = disks.firstIndex(where: { ($0.role == .storage || $0.role == .storage20) && $0.name == disk.name }) {
             disks[i] = disk
         } else {
             disks.append(disk)
@@ -867,9 +905,9 @@ final class ViewerModel {
     var driveChoices: [(disk: DiskDrive.Disk, name: String)] {
         guard let drive = loop?.loop.drive else { return [] }
         return DiskDrive.Disk.allCases.compactMap { d in
-            let label = ["Side A", "Side B", "Storage"][d.rawValue]
+            let label = ["Side A", "Side B", "Storage", "Side C"][d.rawValue]
             if let name = drive.name(of: d) { return (d, "\(label) – \(name)") }
-            return d == .storage ? (d, "\(label) – new \(DiskDrive.storageName)") : nil
+            return d == .storage ? (d, "\(label) – new \(DiskDrive.storageName(for: drive.program.version))") : nil
         }
     }
 
@@ -917,13 +955,12 @@ final class ViewerModel {
         }
     }
 
-    /// Restart in the game's world starts a new game where the game started
-    /// (`gameStartID`, Level 1 at launch): the world it is in now as the disk
-    /// has it would not be the game.  Elsewhere the world shown starts again.
+    /// Restart in a game's world starts a new game where the game started
+    /// (`Game.start`): the world it is in now as the disk has it would not
+    /// be the game.  Elsewhere the world shown starts again.
     func restartGame() {
-        if restartsGame, let start = gameStartID {
-            gameLoop = nil
-            playedWorldID = start
+        if let key = selectedGame, let start = games[key]?.start {
+            games[key] = Game(world: start, start: start)
             keepingGame = true
             selectedWorldID = start
             keepingGame = false
@@ -940,19 +977,21 @@ final class ViewerModel {
     /// The new game's confirmation is shown (`requestRestart`).
     var confirmingNewGame = false
 
-    /// The world the game is in now, by name.
+    /// The game in the selected world, by its version (its group).
+    private var selectedGame: String? { selectedWorldID.flatMap(game(in:)) }
+
+    /// The world the selected world's game is in now (the selected one), by name.
     var playedWorldName: String? {
-        groups.lazy.flatMap(\.worlds).first { $0.id == self.playedWorldID }?.name
+        selectedWorld.flatMap { isGameWorld($0.id) ? $0.name : nil }
     }
 
     /// Restart starts a new game (`restartGame`).
-    var restartsGame: Bool {
-        selectedWorldID != nil && selectedWorldID == playedWorldID
-    }
+    var restartsGame: Bool { selectedGame != nil }
 
     /// The world Restart starts a new game in.
     var gameStartName: String? {
-        groups.lazy.flatMap(\.worlds).first { $0.id == self.gameStartID }?.name
+        let start = selectedGame.flatMap { games[$0]?.start }
+        return groups.lazy.flatMap(\.worlds).first { $0.id == start }?.name
     }
 
     /// A key down on the Apple's keyboard (Play), `key` the Mac's, until
@@ -983,7 +1022,7 @@ final class ViewerModel {
         guard let running = loop, running.world == selectedWorldID, !running.loop.inLoader,
               let world = selectedWorld
         else { return nil }
-        let toolMode = world.engine.symbols.toolMode.address
+        let toolMode = world.symbols.toolMode.address
         switch running.loop.memory[toolMode] {
         case 0x00: return 0xD3                      // S: the soldering pen
         case 0xFD: return 0xD2                      // R: the remote control

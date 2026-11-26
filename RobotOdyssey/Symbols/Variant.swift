@@ -2,27 +2,28 @@ import Apple2Kit
 import Foundation
 
 /// The engine a world runs: the engine files the loader loads with it
-/// (`GameCatalog`).  The three are the same code, assembled with their
-/// variables, tables and sprites in other places; engine main ($9500-$B7D6)
-/// is one file for all of them (Docs/Symbols.md).
+/// (`GameCatalog`, v2.0: `Catalog20`).  The three are the same code,
+/// assembled with their variables, tables and sprites in other places;
+/// engine main ($9500-$B7D6) is one file for all of them, in every version
+/// (Docs/Symbols.md).
 nonisolated enum EngineBuild: Int, CaseIterable {
     /// The Robotropolis levels 1-5 (side A).
     case levels
-    /// Robot Anatomy and Toolkit (side B).
+    /// Robot Anatomy and Toolkit (side B; v2.0: the training worlds of side
+    /// C, and Robotropolis Preview, whose own engine is like it).
     case kit
-    /// The Innovation Lab and its tutorial (side B).
+    /// The Innovation Lab and its tutorial (side B; v2.0: the Lab and Chip Design).
     case lab
-
-    /// The engine's symbols, for data: the versions keep it in the same
-    /// places (only code in the language card's $D000 bank moved).
-    var symbols: any EngineSymbols {
-        Variant(engine: self, version: .v1_1).symbols
-    }
 }
 
-/// The program disks' version, as the loader's file table tells (`LoaderSymbols`).
+/// The program disks' version, as the loader's file table tells
+/// (`LoaderSymbols`, `Loader20Symbols`).
 nonisolated enum Version: String, CaseIterable {
-    case v1_0 = "1.0", v1_1 = "1.1"
+    case v1_0 = "1.0", v1_1 = "1.1", v2_0 = "2.0"
+
+    /// Version 1.x: two sides, the track loader (`LoaderSymbols`); 2.0 has
+    /// three sides and a block loader (`Loader20Symbols`).
+    var isV1: Bool { self != .v2_0 }
 }
 
 /// What a world's symbols' addresses depend on: its engine and the disks'
@@ -37,23 +38,38 @@ nonisolated struct Variant: Hashable, CustomStringConvertible {
     }
 
     /// The symbols of a world of this engine and version: `GameSymbols` with
-    /// the engine's own (`LevelsSymbols`, `KitSymbols`, `LabSymbols`).
+    /// the engine's own (`LevelsSymbols`, `KitSymbols`, `LabSymbols`; v2.0's
+    /// `Levels20Symbols`, `Kit20Symbols`, `Lab20Symbols`).
     var symbols: any EngineSymbols {
-        Variant.maps[engine.rawValue * 2 + (version == .v1_1 ? 0 : 1)]
+        Variant.maps[engine.rawValue * Version.allCases.count + version.index]
     }
 
-    /// Each variant's map, made once: v1.1 then v1.0 for each engine.
+    /// Each variant's map, made once: by engine, then by version.
     private static let maps: [any EngineSymbols] = EngineBuild.allCases.flatMap { engine in
-        [Version.v1_1, .v1_0].map { version -> any EngineSymbols in
-            switch engine {
-            case .levels: LevelsSymbols(version)
-            case .kit: KitSymbols(version)
-            case .lab: LabSymbols(version)
+        Version.allCases.map { version -> any EngineSymbols in
+            switch (engine, version) {
+            case (.levels, .v2_0): Levels20Symbols()
+            case (.kit, .v2_0): Kit20Symbols()
+            case (.lab, .v2_0): Lab20Symbols()
+            case (.levels, _): LevelsSymbols(version)
+            case (.kit, _): KitSymbols(version)
+            case (.lab, _): LabSymbols(version)
             }
         }
     }
 
     var description: String { "\(engine) v\(version.rawValue)" }
+}
+
+nonisolated private extension Version {
+    /// Its place in `allCases`.
+    var index: Int {
+        switch self {
+        case .v1_0: 0
+        case .v1_1: 1
+        case .v2_0: 2
+        }
+    }
 }
 
 /// Sprite data: 16 rows from the address, row 0 at the bottom (or several

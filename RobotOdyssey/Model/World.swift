@@ -73,6 +73,8 @@ nonisolated struct World: Identifiable {
     let id: String
     let name: String
     let kind: WorldKind
+    /// The program disk's side it is on: the drive's disk as it starts.
+    let side: DiskSide
     /// Full 64K memory image (world at $6000, engine at $9500/$B8E0/$D000/$F000,
     /// code at $0803) with language card bank 2 at $D000.
     let mem: [UInt8]
@@ -80,28 +82,38 @@ nonisolated struct World: Identifiable {
     let bank1: [UInt8]
     /// Rooms whose wall bytes hold 6502 code instead of walls.
     let codeRooms: [Int: RoomCode]
-    /// The engine loaded with the world.
+    /// The engine loaded with the world, and the disks' version: where its
+    /// symbols are (`symbols`).
     let engine: EngineBuild
+    let version: Version
     /// The loader's check of the engine code, for the disks' version (nil:
     /// unknown, so everything runs as 6502 code).
     let codeCheck: CodeCheck?
 
     /// `codeRooms` is found in `mem` unless given.
-    init(id: String, name: String, kind: WorldKind, mem: [UInt8], bank1: [UInt8]? = nil,
-         codeRooms: [Int: RoomCode]? = nil, engine: EngineBuild = .levels, codeCheck: CodeCheck? = nil) {
+    init(id: String, name: String, kind: WorldKind, side: DiskSide = .a, mem: [UInt8], bank1: [UInt8]? = nil,
+         codeRooms: [Int: RoomCode]? = nil, engine: EngineBuild = .levels, version: Version = .v1_1,
+         codeCheck: CodeCheck? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
+        self.side = side
         self.mem = mem
         self.bank1 = bank1 ?? [UInt8](repeating: 0, count: 0x1000)
         self.codeRooms = codeRooms ?? World.findCodeRooms(in: mem)
         self.engine = engine
+        self.version = version
         self.codeCheck = codeCheck
     }
 
+    /// The symbols of the world's engine in its version, for its data (an
+    /// unknown 1.x is taken for 1.1: data stays in its places in 1.x).
+    var symbols: any EngineSymbols { Variant(engine: engine, version: version).symbols }
+
     /// The same world in another state: memory and bank 1 as the running game has them.
     func with(mem: [UInt8], bank1: [UInt8]) -> World {
-        World(id: id, name: name, kind: kind, mem: mem, bank1: bank1, codeRooms: codeRooms, engine: engine, codeCheck: codeCheck)
+        World(id: id, name: name, kind: kind, side: side, mem: mem, bank1: bank1, codeRooms: codeRooms, engine: engine, version: version,
+              codeCheck: codeCheck)
     }
 
     @inline(__always) private func m(_ table: KeyPath<GameSymbols, Table>, _ i: Int) -> Int { Int(mem[table, i]) }
@@ -137,7 +149,7 @@ nonisolated struct World: Identifiable {
     /// The wire tables (WIRE_TO, ...): the levels keep them in the world
     /// image, Robot Anatomy/Toolkit and the lab in the world's code.
     private func wireTable(_ t: KeyPath<any EngineSymbols, Table>) -> Int {
-        engine.symbols[keyPath: t].address
+        symbols[keyPath: t].address
     }
 
     func wire(_ o: Int) -> Wire? {

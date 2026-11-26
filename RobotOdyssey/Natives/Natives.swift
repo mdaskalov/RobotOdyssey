@@ -78,6 +78,9 @@ nonisolated struct Native {
         case let map as LevelsSymbols: (variant, robotNatives(map))
         case let map as KitSymbols: (variant, robotNatives(map))
         case let map as LabSymbols: (variant, robotNatives(map))
+        case let map as Levels20Symbols: (variant, robotNatives(map))
+        case let map as Kit20Symbols: (variant, robotNatives(map))
+        case let map as Lab20Symbols: (variant, robotNatives(map))
         default: (variant, [])
         }
     })

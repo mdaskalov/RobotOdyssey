@@ -9,5 +9,5 @@ OUT="${ROOM_BENCH_OUT:-${TMPDIR:-/tmp}/room_bench}"
 . ./packages.sh
 swiftc -O -wmo -parse-as-library $PACKAGES -o "$OUT" room_bench.swift \
     $APP/Engine/*.swift $APP/Natives/*.swift $APP/Symbols/*.swift \
-    $APP/Model/DiskImage.swift $APP/Model/GameCatalog.swift $APP/Model/World.swift $APP/Model/Robot.swift $APP/Model/WorldBuilder.swift
+    $APP/Model/DiskImage.swift $APP/Model/GameCatalog.swift $APP/Model/World.swift $APP/Model/Robot.swift $APP/Model/WorldBuilder.swift $APP/Model/WorldBuilder20.swift
 "$OUT" "$@"

@@ -289,15 +289,20 @@ nonisolated final class Machine {
         layerHooks = []
         guard layers != nil else { return }
         if followsLoader {
-            layerHooks.append(apple.addObserver(at: Loader.clearScreenEntry) { apple in
+            // v1's CHAR_OUT ($4F06) or v2.0's ($0300).
+            let v20 = drive?.program.version == .v2_0
+            let letterOf: (CPU6502) -> (letter: DrawnText.Letter, page: Int)? = { cpu in
+                v20 ? Loader.charOutLetter20(cpu) : Loader.charOutLetter(cpu)
+            }
+            layerHooks.append(apple.addObserver(at: v20 ? Loader.clearScreenEntry20 : Loader.clearScreenEntry) { apple in
                 (apple.host as? Machine)?.clearLayers(page: 0)
             })
             // The letter among the texts: the code draws its cell on the page (not
             // a write into a letter's cell), which then keeps it black, the
             // cell's bytes kept for `written`.
-            layerHooks.append(apple.addNative(at: Loader.charOutEntry, name: Loader.charOutName) { call in
+            layerHooks.append(apple.addNative(at: v20 ? Loader.charOutEntry20 : Loader.charOutEntry, name: Loader.charOutName) { call in
                 guard !call.machine.drawsOnLayer, let m = call.machine.host as? Machine, let layers = m.layers,
-                      let (letter, page) = Loader.charOutLetter(call.cpu)
+                      let (letter, page) = letterOf(call.cpu)
                 else { return call.run() ?? 0 }
                 m.drawsLetter = true
                 defer { m.drawsLetter = false }

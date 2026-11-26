@@ -154,7 +154,6 @@ nonisolated final class GameLoop {
         exitJump = GameLoop.exitJump(in: machine.apple.cpu.mem)
     }
 
-    private static let startWorldEntry = LoaderSymbols.address(\.startWorld)
     private static let worldStartEntry = GameSymbols.address(\.worldStart)
 
     private static func exitJump(in mem: [UInt8]) -> Int? {
@@ -437,7 +436,7 @@ nonisolated final class GameLoop {
         guard let phase else {
             if let next = nextWorld, pc == next.phase.loopStart {
                 arrive(next)
-            } else if pc == GameLoop.startWorldEntry {
+            } else if pc == Loader.startWorldEntry(machine.drive?.program.version) {
                 startingWorld = true
             } else if startingWorld, pc == GameLoop.worldStartEntry {
                 startWorld()

@@ -3,8 +3,8 @@
 Python 3 scripts, no dependencies. Run them from this folder.
 
 ```sh
-A="../RobotOdyssey/Resources/diskA.dsk"   # the current images: v1.1, 4am crack, side A
-B="../RobotOdyssey/Resources/diskB.dsk"   # side B
+A="path/to/diskA-1.1.dsk"   # the current images: v1.1, 4am crack, side A
+B="path/to/diskB-1.1.dsk"   # side B
 STATE="path/to/ROv1.1_L1_SaveState.yaml"  # Mariani/AppleWin save state in Level 1 (from diskA)
 
 python3 ro_extract.py "$A" "$B" Extracted/v1.1 [--rooms]   # all worlds -> bin/json/png
@@ -24,13 +24,25 @@ python3 ro_title.py "$A" Extracted/v1.1 [--verify]   # title screens -> title_N.
 python3 ro_icon.py "$STATE" ../RobotOdyssey/Assets.xcassets/AppIcon.appiconset   # app icon
 python3 ro_tv_icon.py "$STATE" "$A" "../RobotOdysseyTV/Assets.xcassets/App Icon & Top Shelf Image.brandassets"   # tvOS icon + Top Shelf
 python3 ro_shuffle.py "$A" "$B" ../Docs/crystal_spots.png   # Level 1: the black crystal's six spots
+# v2.0 (three sides; the woz-a-day .woz images, or .dsk made from them with ro_woz.py)
+W="../RobotOdyssey/Resources"                       # diskA.woz diskB.woz diskC.woz
+python3 ro_woz.py $W/diskA.woz $W/diskA-2.0.dsk      # likewise B, C: what the app opens
+python3 ro_files20.py $W/diskA.woz                   # the loader's file table and load scripts
+./ro_boot.sh $W/diskA.woz /tmp/v20 100 41:ret 50:ret 99:dump:level1   # boot on the real Disk II, dumps
+python3 ro_port20.py "$A" "$B" $W/diskA.woz $W/diskB.woz $W/diskC.woz levels --swift > ../RobotOdyssey/Symbols/Levels20Symbols.swift
+./loader_check20.sh $W/diskA-2.0.dsk $W/diskB-2.0.dsk $W/diskC-2.0.dsk
 ```
 
 ## Scripts
 
 | Script | Purpose |
 |---|---|
-| `ro_disk.py` | read .dsk images in the game's sector order (`Disk.read(page, count)`) |
+| `ro_disk.py` | read .dsk images in the game's sector order (`Disk.read(page, count)`); a `.woz` is decoded first (`ro_woz.py`); v2.0's 512-byte ProDOS blocks: `Disk.block(n)`, `Disk.read_blocks(first, length)` |
+| `ro_woz.py` | a `.woz` (WOZ 1/2) as a 140K DOS-order `.dsk`: every 16-sector track decoded from its bits (`ro_woz.py IN.woz OUT.dsk`); the v2.0 sides decode completely (the copy protection's timing is lost) |
+| `ro_files20.py` | v2.0's loader from side A: every `LOAD_FILES` call with its file entries (block, address, length), the world scripts by index and the next-level scripts (`ro_files20.py diskA.woz`) |
+| `ro_port20.py` | the v1.1 engine symbols carried over to v2.0: each engine piece of v1.1 aligned with v2.0's byte for byte, each symbol's new address from the operands that referred to it (or its byte); prints them, or with `--swift` the whole class (`Levels20Symbols`, `Kit20Symbols`, `Lab20Symbols`, with v2.0's code fingerprints) |
+| `loader_check20.sh`, `loader_check20.swift` | v2.0's loader as the app runs it (`Loader.install20`, `WorldBuilder20`), headless on the three sides: every world built; levels 1‑4's exit code and the next level arriving and running; each of the menu's ten worlds started from Level 1's menu (Esc Esc, Space × n, RETURN); the save's prompts' letters on the texts' layer; Level 1 saved on a new storage disk and read back (`savedGames`), restored from the menu (O) and compared with `WorldBuilder20`'s, *C* making a new disk; `--png DIR` writes the screens, `--only SCENARIO` runs one (next, menu, texts, save, restore, new) |
+| `ro_boot.sh`, `ro_boot.swift` | boot a program disk headless on Apple2Kit's Disk II (a `.woz` with its bits: the v2.0 copy check passes), with no ROMs: hooks for the boot ROM's $C600 and sector read $C65C and the monitor's PREAD (from the menu); keys and dumps (64K, language card, PNG) at times or where PC gets to; prints every JSR target with its count. For mapping a loader we don't know (`./ro_boot.sh DISK OUTDIR SECONDS [EVENT...]`, events in the script) |
 | `ro_catalog.py` | file catalog of v1.0/v1.1: every world's segments, engine pieces, level exit entries |
 | `ro_world.py` | build world memory images (incl. levels 2‑5 via the exit code on the emulator) and decode them |
 | `ro_render.py` | draw a room exactly like the engine (hi‑res bytes) and convert to PNG |
@@ -46,7 +58,7 @@ python3 ro_shuffle.py "$A" "$B" ../Docs/crystal_spots.png   # Level 1: the black
 | `ro_map.sh`, `ro_map.swift` | build the app's sources with a map printer: for every world on the disks the map of the *Map* view (`WorldMap`) as text, with the player's room in brackets, how many exits it shows as rooms next door, the time it took, and the exits left as badges; paths must be absolute (the script runs in `Data/`) |
 | `mouse_check.sh`, `mouse_check.swift` | build the app's engine sources with a checker for the Mac's mouse as the game's (`AppleMouse`, the mouse card in slot 4), headless, in Level 1 and every kit and lab world: the card in where a tick starts (INPUT_DEVICE 2, SLOT_POINTER, its ROM, the game's own set-up with its CLAMPMOUSE), the mouse moved 3 right (the player 3), 30 right (7, the rest lost), 30 up (15), K typed with the card in (7 right), the card out (INPUT_DEVICE, SLOT_POINTER and the ROM page as before); the player put on a free pin (a room without a chip), the pen taken with S, a click (a wire started), walked by the mouse to a pin of the other type and a click (the wire made), pressed on a free pin for 3 ticks with the mouse wobbling (one press: the wire still being made), a click on a wired pin and one held for 4 ticks (the wire cut, no new one started); in Level 1 gate $25 taken with a click and moved 7 by the mouse (its wires with it) (Frontends.md "Input") |
 | `room_bench.sh`, `room_bench.swift` | build the app's engine sources (-O) with a headless benchmark of what the viewer does each 1/60 s in a room: run the game loop to the clock, the in-between frame (smooth movement), `Screen.images` and the thumbnail when the page changed; thread CPU time of each part and the total as % of a core. Options: `frames=N` (600), `world=ID` (level1), `room=HEX` (2), `no-smooth`, `playing` (the player put in the room; else the loop observes it). `APPLE2KIT_PACKAGE=<copy>` builds against another kit working copy (A/B a kit change) |
-| `ro_dump.sh`, `ro_dump.swift` | build the app's world sources with a dumper: every world's memory as its main loop starts (after its start-up code, the language card pieces in), `DIR/<id>.main.bin` (64K, bank 2 at $D000) and `<id>.bank1.bin`, to disassemble with `dis6502.py` (Apple2Kit's `Data/`) (the kit's and the lab's pieces at $D000/$F000 aren't in `ro_world.py`'s images) |
+| `ro_dump.sh`, `ro_dump.swift` | build the app's world sources with a dumper: every world's memory as its main loop starts (after its start-up code, the language card pieces in), `DIR/<id>.main.bin` (64K, bank 2 at $D000) and `<id>.bank1.bin`, and as loaded (`<id>.start.bin`); the v2.0 sides too (with each world's natives), to disassemble with `dis6502.py` (Apple2Kit's `Data/`) (the kit's and the lab's pieces at $D000/$F000 aren't in `ro_world.py`'s images) |
 | `cpu6502.py` | small NMOS 6502 emulator for the Python tools (documented opcodes, cycle counting); the app's CPU is the `MOS6502` package |
 | `packages.sh` | sourced by the `.sh` scripts that build Swift: compiles the packages the app uses, `MOS6502` and Apple2Kit's core (its `Emulator` and `Natives` folders), into modules and sets `$PACKAGES` (swiftc flags). Sources: `$MOS6502_PACKAGE`/`$APPLE2KIT_PACKAGE`, else the working copies beside this project (`../../MOS6502`, `../../Apple2Kit`), else GitHub clones (`$MOS6502_REF`, default 1.0.0; `$APPLE2KIT_REF`, default main) |
 | `apple2kit_data.py` | imported by the Python tools that use `dis6502.py`/`hires.py`: those live in Apple2Kit's `Data/` (with `hexdump.py`; `$APPLE2KIT_PACKAGE`, else `../../Apple2Kit`) |

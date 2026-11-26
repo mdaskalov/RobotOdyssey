@@ -1,3 +1,4 @@
+import Apple2Kit
 import Foundation
 
 /// The disk drive (slot 6, drive 1) with the disks the game asks for: the
@@ -11,13 +12,49 @@ import Foundation
 nonisolated final class DiskDrive {
     /// A disk by the side number in its boot sector (byte $FB, with $FC =
     /// $FB EOR $A5): the program disk's sides, 0 and 1 (side 1 and side 2 on
-    /// the labels), and a storage disk, 2.
+    /// the labels), and a storage disk, 2.  v2.0's side C: 3 here (its boot
+    /// sector says 2, its storage disk $11: `init(side20:)`).
     enum Disk: Int, CaseIterable {
-        case sideA, sideB, storage
+        case sideA, sideB, storage, sideC
+
+        /// The disk the v2.0 loader wants (WANTED_SIDE: 0-2 the sides, $11 storage).
+        init?(side20 side: UInt8) {
+            switch side {
+            case 0: self = .sideA
+            case 1: self = .sideB
+            case 2: self = .sideC
+            case Loader20Symbols.storageSide: self = .storage
+            default: return nil
+            }
+        }
+
+        init(_ side: DiskSide) {
+            switch side {
+            case .a: self = .sideA
+            case .b: self = .sideB
+            case .c: self = .sideC
+            }
+        }
+
+        var side: DiskSide? {
+            switch self {
+            case .sideA: .a
+            case .sideB: .b
+            case .sideC: .c
+            case .storage: nil
+            }
+        }
     }
 
-    /// The name of the storage disk the drive makes when it has none.
+    /// The name of the storage disk the drive makes when it has none (v2.0's
+    /// are another format: `storageName20`).
     static let storageName = "save.dsk"
+    static let storageName20 = "save-2.0.dsk"
+
+    /// The name of the storage disk the drive makes for `version`.
+    static func storageName(for version: Version?) -> String {
+        version == .v2_0 ? storageName20 : storageName
+    }
 
     /// RWTS's return codes in the IOB.
     static let writeProtected: UInt8 = 0x10
@@ -47,12 +84,17 @@ nonisolated final class DiskDrive {
     @discardableResult
     func insert(_ disk: Disk) -> Bool {
         switch disk {
-        case .sideA, .sideB:
-            guard program.disk(disk == .sideA ? .a : .b) != nil else { return false }
+        case .sideA, .sideB, .sideC:
+            guard let side = disk.side, program.disk(side) != nil else { return false }
         case .storage:
             if storage == nil {
-                guard let side = program.sideA ?? program.sideB else { return false }
-                storage = (DiskDrive.storageName, DiskDrive.blankStorage(from: side))
+                if program.version == .v2_0 {
+                    guard let side = program.sideA else { return false }
+                    storage = (DiskDrive.storageName20, DiskDrive.blankStorage20(from: side))
+                } else {
+                    guard let side = program.sideA ?? program.sideB else { return false }
+                    storage = (DiskDrive.storageName, DiskDrive.blankStorage(from: side))
+                }
             }
         }
         inserted = disk
@@ -64,6 +106,7 @@ nonisolated final class DiskDrive {
         switch disk {
         case .sideA: program.sideA?.name
         case .sideB: program.sideB?.name
+        case .sideC: program.sideC?.name
         case .storage: storage?.name
         }
     }
@@ -73,6 +116,7 @@ nonisolated final class DiskDrive {
         switch inserted {
         case .sideA: program.sideA?.data
         case .sideB: program.sideB?.data
+        case .sideC: program.sideC?.data
         case .storage: storage?.bytes
         case nil: nil
         }
@@ -112,6 +156,27 @@ nonisolated final class DiskDrive {
         return 0
     }
 
+    // MARK: v2.0's blocks
+
+    /// Block `n` (512 bytes) of the disk in the drive; nil: no disk, or no such block.
+    func read(block n: Int) -> [UInt8]? {
+        guard let image, n < DiskImage.blocks else { return nil }
+        return DiskImage.offsets(block: n).flatMap { image[$0 ..< $0 + 256] }
+    }
+
+    /// Writes block `n`; the ProDOS driver's error (0: written, $27 I/O
+    /// error, $2B write-protected, $2F no disk).
+    func write(block n: Int, bytes: [UInt8]) -> UInt8 {
+        guard inserted != nil else { return 0x2F }
+        guard inserted == .storage, storage != nil else { return 0x2B }
+        guard n < DiskImage.blocks, bytes.count == 512 else { return 0x27 }
+        for (k, offset) in DiskImage.offsets(block: n).enumerated() {
+            storage!.bytes.replaceSubrange(offset ..< offset + 256, with: bytes[k * 256 ..< k * 256 + 256])
+        }
+        written = true
+        return 0
+    }
+
     /// The storage disk if the game wrote on it since the last call.
     func takeWritten() -> DiskImage? {
         guard written, let storage else { return nil }
@@ -129,6 +194,23 @@ nonisolated final class DiskDrive {
         for page in [32, 33] {
             let offset = DiskImage.offset(page: page)
             bytes.replaceSubrange(offset ..< offset + 256, with: repeatElement(0xA0, count: 256))
+        }
+        return bytes
+    }
+
+    /// A v2.0 storage disk as its loader makes one (NEW_STORAGE_DISK
+    /// $4EAF): formatted, all zero, and blocks 0-2 ($5A00-$5FFF): spaces
+    /// with STORAGE_BOOT ($4F1C-$4FCA, side $11) at the start.
+    static func blankStorage20(from sideA: DiskImage) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: DiskImage.size)
+        var blocks = [UInt8](repeating: 0xA0, count: 0x600)
+        let loader = sideA.read(block: Loader20Symbols.loader.block, length: Loader20Symbols.loader.length)
+        let boot = Loader20Symbols.address(\.storageBoot) - Loader20Symbols.loader.address
+        blocks.replaceSubrange(0 ..< 0xAF, with: loader[boot ..< boot + 0xAF])
+        for n in 0 ..< 3 {
+            for (k, offset) in DiskImage.offsets(block: n).enumerated() {
+                bytes.replaceSubrange(offset ..< offset + 256, with: blocks[n * 512 + k * 256 ..< n * 512 + k * 256 + 256])
+            }
         }
         return bytes
     }

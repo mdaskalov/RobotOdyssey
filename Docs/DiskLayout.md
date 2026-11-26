@@ -6,8 +6,8 @@ v2.0 (three sides) is different; see the end.
 
 | File | Version | Side | MD5 |
 |---|---|---|---|
-| Robot Odyssey v1.1 (4am crack) side A.dsk = `RobotOdyssey/Resources/diskA.dsk` | 1.1 | A | fa478397594ba89c82f483503634897d |
-| Robot Odyssey v1.1 (4am crack) side B.dsk = `RobotOdyssey/Resources/diskB.dsk` | 1.1 | B | 0b6dcd293b818da67fdc81740cc42c6a |
+| Robot Odyssey v1.1 (4am crack) side A.dsk = `diskA-1.1.dsk` | 1.1 | A | fa478397594ba89c82f483503634897d |
+| Robot Odyssey v1.1 (4am crack) side B.dsk = `diskB-1.1.dsk` | 1.1 | B | 0b6dcd293b818da67fdc81740cc42c6a |
 | Ro1v11a.dsk | 1.1 | A | 46f60717423e1e3fef68f18fc7229b87 |
 | Ro1v11b.dsk | 1.1 | B | 3ade4e78583155e49bd0d08b8c0adf5e |
 | Ro1v10a.dsk | 1.0 | A | 0080e4fc5d65afc7ba39854584aa7b0c |
@@ -16,8 +16,8 @@ v2.0 (three sides) is different; see the end.
 | Ro1v20a/b/c.dsk | 2.0 | A/B/C | other layout |
 | DATAV10/11/20.DSK | – | storage | storage diskettes of the bad crack set; not used |
 
-The current images are the bundled `diskA.dsk`/`diskB.dsk` (the 4am crack of
-v1.1); the tools and checks take those. The app makes its own storage disk
+The current images are `diskA-1.1.dsk`/`diskB-1.1.dsk` in the disk folder (the
+4am crack of v1.1); the tools and checks take those. The app makes its own storage disk
 (`save.dsk`, Loader.md).
 
 The other files in the disk folder: `level1.bin` is a 48K RAM dump
@@ -333,8 +333,101 @@ Level 2, 1 of Level 4 and 1 of the Lab Tutorial.
 
 ## Version 2.0
 
-Three sides; boot sector byte 2 is the side number (00/01/02). Worlds are
-found by the text‑pointer signature at pages 280, 338+$C0, 409+$C0, 453+$C0
-(side A), 257, 403, 461 (B), 225, 262, 310, 465, 515 (C). The engine's font is
-at page 189 and the colour tables at page 180+$91, i.e. the engine is laid out
-differently and the track‑1 loader is not the v1 one. Not yet supported.
+Three sides (A Robotropolis; B Robotropolis Preview, Chip Design, the
+Innovation Lab; C the training worlds). The original disks are the woz-a-day
+`.woz` images; every sector of them decodes (`Data/ro_woz.py`), and the 2002
+Ro1v20a/b/c.dsk dumps differ from them only in the crack's 4/1/1 bytes.
+Found by booting side A headless on Apple2Kit's Disk II (`Data/ro_boot.sh`)
+and reading the loader (`Data/ro_files20.py`).
+
+**Boot.** Track 0 sector 0 is its own boot stage 1: byte 2 is the side
+(00/01/02), byte 3 the side EOR $A5. It reads physical sectors 2, 4 … E, 1, 3
+… F through the ROM's $C65C to $5100-$5FFF, checks for a 64K machine, clears
+hi-res page 1, copies $5A00-$5EFF to $0300-$07FF (the text page's screen
+holes kept), sets the reset vector to $C600 and the boot slot × 16 in $43,
+and jumps to $5F00, or to $5FBB when $02D0 EOR $CF = $02CF (a world handing
+back: no slot scan).
+
+**Boot stage 2** ($5F00): scans slots 7-1 for ProDOS block devices (Disk II:
+both drives, with the monitor's WAIT) into a unit table at $E0 (the boot
+unit first, 0 ends it), then ($5FBB) reads blocks 48-56 to $4000-$51FF and
+jumps to the loader at $4000.
+
+**Blocks, not tracks.** The loader reads 512-byte ProDOS blocks: block *n* is
+track *n* / 8, physical sectors (0,2) (4,6) (8,A) (C,E) (1,3) (5,7) (9,B)
+(D,F) for *n* % 8 (`ro_disk.Disk.block`). Its drivers use ProDOS's zero page
+($42 command 0-3, $43 unit, $44/$45 buffer, $46/$47 block): $5200 dispatches
+by unit (a SmartPort card's own entry, else) to the Disk II driver at
+$52C8 (seek $5422, read address field $5698, read data $56FD).
+
+**Files.** LOAD_FILES ($4B03) is called with inline bytes: count, command
+(1 read, 2 write, 3 format), the file entries' addresses. An entry is 6
+bytes: first block, load address, length (the table at $4FE5-$51B2).
+READ_SIDE_ID ($4C84) reads block 0 to $0800: the side is $0802 if $0803 =
+$0802 EOR $A5. $0E is the side wanted (0-2, $11 a storage disk) or a unit's
+index; the loader looks through the units' disks before it asks for one.
+
+**Worlds.** WORLD_INDEX ($02D2) = the menu's choice + 4 (0: Robotropolis, the
+title then level 1); a script per world (`ro_files20.py`): 4 Level 1 ($45EF),
+5 Innovation Lab ($4630), 6 Robotropolis Preview ($45D5: its own engine
+pieces), 7-12 the training worlds on side C ($4662-$469C, after the kit
+engine $4590), 13 Chip Design ($46A6, the lab engine); levels 2-5 by
+NEXT_LEVEL ($40B6-$40DA). The chips are set up as in v1 (table at $F008,
+CLEAR_CHIPS $4EDE with A the chips to empty).
+
+**Engine.** Engine main ($9500-$B7D6, block 91) is v1.1's byte for byte. The
+levels' engine has its $1A50 piece at $1AB0 and its $8200 piece as a file of
+its own; its $B8E0, $D000 and $F000 pieces differ from v1.1's (world
+variables 4 bytes lower: the held tool at $8DA6). The lab's and the kit's
+$D000/$F000 pieces differ in 38-65 bytes, their $B8E0/$B900 pieces more.
+
+**Monitor.** The menu calls PREAD ($FB1E) to find a joystick; v1 calls no
+monitor routine after boot.
+
+**Units.** Boot stage 2's scan puts the boot unit at $E0, then each slot's
+card that it knows: a Disk II (its ROM's signature $Cn01/03/05 = $20/$00/$03,
+$CnFF = 0) adds drive 1 (slot × 16) and, where a disk spins in it (the data
+latch changes), drive 2 (+ $80); a ProDOS block device its units. With one
+Disk II in slot 6: $60, $60. The loader reads the program sides through
+the unit WANTED_SIDE 0-2 gives ($E0 for a side wanted, then $E1…: it looks
+through the units' disks) and a storage disk through $E1 ($11), where it
+swaps the unit it found one in (AWAIT_SIDE $4CAA).
+
+**Storage disk.** Side $11 in block 0 (its boot code there asks for the
+program disk). NEW_STORAGE_DISK ($4EAF, the save prompt's *C*, after a
+warning) formats the disk (LOAD_FILES' command 3: on a Disk II the
+formatter, block 110, which the loader loads to $5A00 when it asks for the
+storage disk) and writes blocks 0-2 from $5A00: spaces, the boot code
+($4F1C-$4FCA) at the start. The directories are block 7 (games) and block 8
+(chips), read to $5A00: entries of 18 bytes (DIRECTORY_OFFSETS $4FCB), of
+which a name uses 15 (high-bit ASCII, spaces after it); an entry is used
+where a letter is past the space (SLOTS_USED $02E0). On a Disk II, 4 games
+(A-D) and 13 chips (A-M); 26 each on a bigger unit. Game slot *k* is 55
+blocks from block **48 + 55k** (GAME_SLOT_FILES $4740):
+
+| Blocks | Memory | Contents |
+|---|---|---|
+| +0…+15 | $D000‑$EFFF | language‑card RAM (bank 1 $D000‑$DFFF, then $E000‑$EFFF) |
+| +16…+42 | $6000‑$94FF | the world |
+| +43…+53 | $0B00‑$1FFF | level code and state |
+| +54 | $5C00 (SAVE_HEADER) | $00‑$3F the chip table ($F008), $40‑$43 HELD_OBJECT, GRABBED_OBJECT, HELD_DX, HELD_DY, $44 WORLD_INDEX |
+
+v1's header page, at $5C00 instead of $5E00. SAVE_GAME ($4108, request 4)
+asks for the storage disk (RETURN, or *C*), shows the directory, asks for a
+letter (replace a used one: Y/N) and a name, then (SAVE_GAME_WRITE $4155)
+writes the directory, the header, bank 1, the world and $0B00-$1FFF. O at
+the menu's Robotropolis or lab prompt (RESTORE_GAME $445E): the storage
+disk, the directory, a used letter; RESTORE_SLOT ($448F) reads the header
+and goes on if its WORLD_INDEX fits the world chosen (5 the lab, any other
+for Robotropolis; else “Not a saved game”); RESTORE_LOAD ($44E7) then
+reads $0B00-$1FFF, the world and bank 1, asks for the world's side, loads
+the engine (engine main and the levels' $B8E0, $D000, $F000 pieces, or the
+lab's), puts back the header's values and MENU_CHECK_RESULT into
+COPY_PROTECTION_OK, then RESTORE_LOAD_CODE ($437E): the code of WORLD_INDEX
+0-5 at $0803, START_WORLD. A chip slot *k* (SAVE_CHIP $419C, LOAD_CHIP
+$4260) is 3 blocks from block 9 + 3k: chip NEXT_LEVEL's program ($D000 +
+$400 × chip, bank 1, 2 blocks) and a header (its 8 bytes of the chip
+table; in the lab 2 bytes and 300 of the lab's own, $7A98 and $8045 +
+$12B × chip).
+
+In the app: Loader.md, *Version 2.0*.

@@ -92,7 +92,7 @@ struct ContentView: View {
                     .help(model.canPlay
                           ? "Play: the keyboard goes to the game (I J K M, ↑ ↓ for I M, space, ?, Esc…) and the loader, "
                             + "and the view follows the player into the next level or the world chosen in the menu"
-                          : "Play is in the game's world only (marked in the sidebar): other levels and saved games "
+                          : "Play is in each version's game's world only (marked in the sidebar): other levels and saved games "
                             + "are reached in the game, through its menus")
                 Button(model.paused ? "Run" : "Pause", systemImage: model.paused ? "play.fill" : "pause.fill") {
                     model.paused.toggle()

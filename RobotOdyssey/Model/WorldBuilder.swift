@@ -2,26 +2,37 @@ import Apple2Kit
 import Foundation
 import MOS6502
 
-/// The program disk (side A and/or B) of one version, plus optional storage disks.
+/// The program disk (side A and/or B; v2.0 also C) of one version, plus optional storage disks.
 nonisolated struct DiskSet {
     /// nil: a version the loader's file table doesn't tell (`LoaderSymbols`).
     var version: Version?
     var sideA: DiskImage?
     var sideB: DiskImage?
+    var sideC: DiskImage?
 
-    func disk(_ side: DiskSide) -> DiskImage? { side == .a ? sideA : sideB }
+    func disk(_ side: DiskSide) -> DiskImage? {
+        switch side {
+        case .a: sideA
+        case .b: sideB
+        case .c: sideC
+        }
+    }
 
     var versionName: String { version?.rawValue ?? "1.x" }
 
-    /// A file's bytes as the loader loads them (v1.0's lengths for v1.0);
-    /// nil if its side is missing.
+    /// The sides a program disk of the version has.
+    var sides: [DiskSide] { version == .v2_0 ? [.a, .b, .c] : [.a, .b] }
+
+    /// A file's bytes as the loader loads them (v1.0's lengths for v1.0;
+    /// v2.0's by blocks); nil if its side is missing.
     func read(_ s: Segment) -> [UInt8]? {
+        if version == .v2_0 { return disk(s.side)?.read(block: s.page, length: s.length) }
         let length = version == .v1_0 ? GameCatalog.lengthsV10[s.side]?[s.page] ?? s.length : s.length
         return disk(s.side)?.read(page: s.page, length: length)
     }
 
     var title: String {
-        let names = [sideA?.name, sideB?.name].compactMap { $0 }.joined(separator: " + ")
+        let names = [sideA?.name, sideB?.name, sideC?.name].compactMap { $0 }.joined(separator: " + ")
         return "Robot Odyssey I v\(versionName) (\(names))"
     }
 }
@@ -49,6 +60,7 @@ nonisolated struct WorldBuilder {
 
     /// All worlds whose disk side is present; ids are prefixed to keep versions apart.
     func buildAll(idPrefix: String = "") -> (worlds: [World], errors: [String]) {
+        if disks.version == .v2_0 { return WorldBuilder20(disks: disks).buildAll(idPrefix: idPrefix) }
         var cache: [String: [UInt8]] = [:]
         var worlds: [World] = []
         var errors: [String] = []
@@ -57,8 +69,9 @@ nonisolated struct WorldBuilder {
                 var mem = try memory(for: def.id, cache: &cache)
                 let bank1 = try setUpChips(def.chips, mem: &mem)
                 WorldBuilder.passCopyProtection(&mem)
-                worlds.append(World(id: idPrefix + def.id, name: def.name, kind: def.kind, mem: mem,
-                                    bank1: bank1, engine: def.engine, codeCheck: check(mem, def.engine)))
+                worlds.append(World(id: idPrefix + def.id, name: def.name, kind: def.kind, side: def.side, mem: mem,
+                                    bank1: bank1, engine: def.engine, version: disks.version ?? .v1_1,
+                                    codeCheck: check(mem, def.engine)))
             } catch {
                 errors.append("\(def.name): \(error.localizedDescription)")
             }
@@ -209,8 +222,10 @@ nonisolated struct WorldBuilder {
     /// WORLD_INDEX at $44 (Docs/DiskLayout.md).  Restoring loads these, then
     /// the engine from the program disk (but the levels' $1A50 piece, saved
     /// with $0B00-$1FFF), puts back the header's values and loads the world's
-    /// code at $0803 (RESTORE_LOAD_CODE).
+    /// code at $0803 (RESTORE_LOAD_CODE).  v2.0's storage disks have their
+    /// own format: `WorldBuilder20.savedGames`.
     func savedGames(on storage: DiskImage) -> [World] {
+        if disks.version == .v2_0 { return WorldBuilder20(disks: disks).savedGames(on: storage) }
         let directory = storage.read(page: 32, length: 256)
         var games: [World] = []
         for slot in 0 ..< 4 {
@@ -254,7 +269,8 @@ nonisolated struct WorldBuilder {
             let level = def.name.components(separatedBy: " – ").first ?? def.name
             games.append(World(id: "\(storage.name)#\(slot)",
                                name: "\(name.isEmpty ? "Slot \(slot + 1)" : name) (\(level))",
-                               kind: .savedGame, mem: mem, bank1: bank1, engine: def.engine, codeCheck: check(mem, def.engine)))
+                               kind: .savedGame, side: def.side, mem: mem, bank1: bank1, engine: def.engine,
+                               version: disks.version ?? .v1_1, codeCheck: check(mem, def.engine)))
         }
         return games
     }

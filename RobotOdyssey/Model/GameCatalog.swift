@@ -1,6 +1,7 @@
 import Foundation
 
-/// A run of disk pages loaded to a memory address (from the track 1 loader table).
+/// A run of disk pages loaded to a memory address (from the track 1 loader
+/// table); in v2.0 (`Catalog20`) `page` is a 512-byte block (`DiskSet.read`).
 nonisolated struct Segment {
     let side: DiskSide
     let page: Int
@@ -16,7 +17,7 @@ nonisolated struct Segment {
 }
 
 nonisolated enum DiskSide: String {
-    case a = "A", b = "B"
+    case a = "A", b = "B", c = "C"
 }
 
 nonisolated enum WorldKind {
@@ -186,7 +187,9 @@ nonisolated enum GameCatalog {
 nonisolated enum DiskRole: Equatable {
     /// A program disk side; its version from the loader's file table (nil: unknown).
     case programSide(DiskSide, version: Version?)
+    /// A storage disk of v1.x, of v2.0 (`storage20`: another format).
     case storage
+    case storage20
     case unknown
 }
 
@@ -198,6 +201,13 @@ nonisolated extension DiskImage {
     }
 
     var role: DiskRole {
+        if let side = Loader20Symbols.side(of: self) {
+            switch side {
+            case Loader20Symbols.storageSide: return .storage20
+            case 0: return .programSide(.a, version: Loader20Symbols.isV20SideA(self) ? .v2_0 : nil)
+            default: return .programSide(side == 1 ? .b : .c, version: .v2_0)
+            }
+        }
         let side: DiskSide? = hasWorld(atPage: 306) ? .a : (hasWorld(atPage: 228) && hasWorld(atPage: 396) ? .b : nil)
         if let side {
             return .programSide(side, version: LoaderSymbols.version(of: self))
@@ -205,5 +215,50 @@ nonisolated extension DiskImage {
         // Storage diskettes boot with a "please insert the program disk" sector.
         if data.prefix(6) == [0x01, 0xA6, 0x2B, 0xBD, 0x88, 0xC0] { return .storage }
         return .unknown
+    }
+}
+
+/// Robot Odyssey I v2.0 (three sides): its worlds as the menu has them.
+/// The app loads them as the loader does, by its scripts (`WorldBuilder20`);
+/// `code` is each world's code file (`page`: its first block), by which the
+/// world the loader started is told (`Loader.world`).  Docs/DiskLayout.md,
+/// *Version 2.0*.
+nonisolated enum Catalog20 {
+    /// The worlds; `index` is WORLD_INDEX ($02D2: the menu's choice + 4, 0-4
+    /// the levels), by which the loader picks a world's script and side.
+    static let worlds: [(def: WorldDefinition, index: Int)] = [
+        (level("level1", "Level 1 – City Sewer", block: 161, length: 0x1105), 0),
+        (level("level2", "Level 2 – Subway", block: 183, length: 0x1092, base: "level1"), 1),
+        (level("level3", "Level 3 – Town", block: 203, length: 0x1270, base: "level2"), 2),
+        (level("level4", "Level 4 – Master Computer Center", block: 226, length: 0x108B, base: "level3"), 3),
+        (level("level5", "Level 5 – Skyways", block: 248, length: 0x1253, base: "level4"), 4),
+        (world("lab", "Innovation Lab", .b, .lab, .lab, block: 225, length: 0x02FB), 5),
+        (world("preview", "Robotropolis Preview", .b, .tutorial, .kit, block: 113, length: 0x0BAE), 6),
+        (world("anatomy", "Robot Anatomy", .c, .tutorial, .kit, block: 32, length: 0x0C9E), 7),
+        (world("wiring", "Robot Wiring", .c, .tutorial, .kit, block: 32, length: 0x0C9E), 8),
+        (world("sensors", "Sensors", .c, .tutorial, .kit, block: 32, length: 0x0C9E), 9),
+        (world("toolkit", "The Toolkit", .c, .tutorial, .kit, block: 185, length: 0x0982), 10),
+        (world("circuits", "Robot Circuits", .c, .tutorial, .kit, block: 219, length: 0x0A46), 11),
+        (world("teamwork", "Robot Teamwork", .c, .tutorial, .kit, block: 219, length: 0x0A46), 12),
+        (world("chipdesign", "Chip Design", .b, .tutorial, .lab, block: 254, length: 0x02F3), 13),
+    ]
+
+    static func world(_ id: String) -> (def: WorldDefinition, index: Int)? { worlds.first { $0.def.id == id } }
+
+    /// Worlds with an engine of their own that no map has yet (the Preview's
+    /// is like the kit's, but its own build): their code runs as it is, no
+    /// natives, no code check.
+    static let ownEngine: Set<String> = ["preview"]
+
+    private static func level(_ id: String, _ name: String, block: Int, length: Int, base: String? = nil) -> WorldDefinition {
+        var def = world(id, name, .a, .level, .levels, block: block, length: length)
+        def.base = base
+        return def
+    }
+
+    private static func world(_ id: String, _ name: String, _ side: DiskSide, _ kind: WorldKind, _ engine: EngineBuild,
+                              block: Int, length: Int) -> WorldDefinition {
+        WorldDefinition(id: id, name: name, side: side, kind: kind, engine: engine, segments: [],
+                        code: [Segment(side, block, GameSymbols.address(\.worldStart), pages: 0, last: length)])
     }
 }

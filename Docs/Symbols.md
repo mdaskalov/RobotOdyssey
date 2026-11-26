@@ -71,6 +71,16 @@ its map – the engine's class, made for the version.
   loader's requests, saving and restoring, its prompts and the addresses of
   the app's loader natives (Loader.md); and how its file table tells the
   version.
+* `Levels20Symbols`, `Kit20Symbols`, `Lab20Symbols` – v2.0's engines (the
+  kit's: the training worlds of side C; the lab's: the Lab and Chip Design),
+  the v1.1 classes with each address carried over by `Data/ro_port20.py`:
+  it aligns v1.1's engine pieces with v2.0's byte for byte and takes each
+  symbol's new address from the operands that referred to it (or its own
+  byte). Engine main is v1.1's byte for byte; the levels' world variables
+  are 4 bytes lower. Generated, with v2.0's code fingerprints: regenerate
+  rather than edit (`ro_port20.py … levels --swift > Levels20Symbols.swift`).
+* `Loader20Symbols` – v2.0's boot, block loader and menu (Loader.md,
+  *Version 2.0*; RobotOdysseyLoader_v2.0.sym).
 * `Level1Symbols` – Level 1's own code, for the debugger (`L1_` names).
 * `GameSounds` – the sounds the worlds play, by name, each with its
   parameters (tone or noise, length, sweep, pitch; several pitches where the
@@ -222,6 +232,8 @@ CRLF; lines starting with `;` are comments):
 | `RobotOdysseyKit.sym` | Robot Anatomy, Toolkit (v1.1; v1.0's differ only where no symbol is yet) |
 | `RobotOdysseyLab.sym` | the Innovation Lab and its tutorial (likewise) |
 | `RobotOdysseyLoader.sym` | boot stage 2, the loader, the menu, saving and restoring ($4000‑$5DFF). During play that area is hi‑res page 2, so keep these names off there |
+| `RobotOdyssey_v2.0.sym`, `RobotOdysseyKit_v2.0.sym`, `RobotOdysseyLab_v2.0.sym` | v2.0's levels, training worlds, Lab and Chip Design (no `L1_` names: v2.0's Level 1 code is another) |
+| `RobotOdysseyLoader_v2.0.sym` | v2.0's boot, loader and menu |
 
 ### In Mariani
 
