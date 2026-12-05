@@ -2,13 +2,14 @@ import Apple2Kit
 import Foundation
 
 /// The disk drive (slot 6, drive 1) with the disks the game asks for: the
-/// program disk's two sides of one version and a storage disk for saved games
-/// and chips.  The loader reads and writes it through RWTS (`Loader.rwts`),
+/// program disk's sides of the running version and storage disks for saved
+/// games and chips – every disk open in the app is on its shelf, and where
+/// the loader waits for a disk it takes the one asked for (`insert`).  The loader reads and writes it through RWTS (`Loader.rwts`),
 /// sector by sector by track and the loader's sector number, which is a
 /// page's place in its track (`DiskImage.page`), and tells the disks apart
 /// by the side number in their boot sector (READ_SIDE_ID).  The program disk
 /// is write-protected, as the originals are; what the game writes on the
-/// storage disk stays in `storage` for the app to keep (`takeWritten`).
+/// storage disks stays on the shelf for the app to keep (`takeWritten`).
 nonisolated final class DiskDrive {
     /// A disk by the side number in its boot sector (byte $FB, with $FC =
     /// $FB EOR $A5): the program disk's sides, 0 and 1 (side 1 and side 2 on
@@ -60,66 +61,125 @@ nonisolated final class DiskDrive {
     static let writeProtected: UInt8 = 0x10
     static let driveError: UInt8 = 0x40
 
-    let program: DiskSet
-    /// The storage disk as the game left it; nil until the loader asks for
-    /// one if none was given, then a blank one (`insert`).
-    private(set) var storage: (name: String, bytes: [UInt8])?
-    /// The disk in the drive.
-    private(set) var inserted: Disk?
-    /// The storage disk changed since the last `takeWritten`.
-    private var written = false
+    /// A disk the drive can take: an open program disk side or storage disk.
+    struct Item {
+        let disk: Disk
+        /// A program side's version (nil: not recognized, or a storage disk).
+        let version: Version?
+        let name: String
+        var bytes: [UInt8]
+        /// v2.0's format (its loader reads blocks; v1.x's tracks).
+        let isV20: Bool
+        /// Changed since the last `takeWritten`.
+        var written = false
+    }
 
-    /// `inserted` if there, else a program side that is.
-    init(program: DiskSet, storage: DiskImage?, inserted: Disk) {
+    /// All the disks open in the app, the running version's sides first; the
+    /// drive's place in it is `shelf`'s index (`insertedIndex`).
+    private(set) var shelf: [Item] = []
+    /// The program disk the game runs with: the version of the program side
+    /// last in the drive (the loader boots from it).
+    private(set) var program: DiskSet
+    /// The index in `shelf` of the disk in the drive.
+    private(set) var insertedIndex: Int?
+    /// The storage disk the loader gets when it asks for one: the last one
+    /// in the drive, at first the one given.
+    private var storageIndex: Int?
+
+    /// The disk in the drive.
+    var inserted: Disk? { insertedIndex.map { shelf[$0].disk } }
+
+    /// `program`'s family: v2.0 or v1.x (the loader's natives are the family's).
+    var isV20: Bool { program.version == .v2_0 }
+
+    /// `inserted` if there, else a program side that is.  `others`: the
+    /// other disks open (other versions' sides, storage disks), on the shelf
+    /// for the loader's prompts and the app's Drive menu.
+    init(program: DiskSet, storage: DiskImage?, others: [DiskImage] = [], inserted: Disk) {
         self.program = program
-        self.storage = storage.map { ($0.name, $0.data) }
+        let v20 = program.version == .v2_0
+        var seen = Set<String>()
+        func add(_ d: DiskImage, _ disk: Disk, _ version: Version?, _ isV20: Bool) {
+            guard seen.insert(d.md5).inserted else { return }
+            shelf.append(Item(disk: disk, version: version, name: d.name, bytes: d.data, isV20: isV20))
+        }
+        for side in program.sides {
+            if let d = program.disk(side) { add(d, Disk(side), program.version, v20) }
+        }
+        if let storage {
+            add(storage, .storage, nil, v20)
+            storageIndex = shelf.indices.last
+        }
+        for d in others {
+            switch d.role {
+            case .programSide(let side, let version): add(d, Disk(side), version, version == .v2_0)
+            case .storage: add(d, .storage, nil, false)
+            case .storage20: add(d, .storage, nil, true)
+            case .unknown: break
+            }
+        }
         if !insert(inserted) {
             insert(program.sideA != nil ? .sideA : .sideB)
         }
     }
 
-    /// Puts `disk` in the drive; a storage disk is made, blank, if there is
-    /// none.  False if the disk isn't there (a side not loaded): the drive
-    /// keeps its disk.
+    /// Puts `disk` in the drive, as the loader asks for it: a program side
+    /// of the running version, else of another version of its family (v1.0
+    /// and v1.1 – the loader boots from it, the game goes on in that
+    /// version); the storage disk last used, made blank if there is none.
+    /// False if the disk isn't there: the drive keeps its disk.
     @discardableResult
     func insert(_ disk: Disk) -> Bool {
-        switch disk {
-        case .sideA, .sideB, .sideC:
-            guard let side = disk.side, program.disk(side) != nil else { return false }
-        case .storage:
-            if storage == nil {
-                if program.version == .v2_0 {
-                    guard let side = program.sideA else { return false }
-                    storage = (DiskDrive.storageName20, DiskDrive.blankStorage20(from: side))
-                } else {
-                    guard let side = program.sideA ?? program.sideB else { return false }
-                    storage = (DiskDrive.storageName, DiskDrive.blankStorage(from: side))
+        if disk == .storage {
+            if let i = storageIndex { return insert(at: i) }
+            let ofFamily = shelf.indices.filter { shelf[$0].disk == .storage && shelf[$0].isV20 == isV20 }
+            if let i = ofFamily.first(where: { shelf[$0].name.lowercased() == DiskDrive.storageName(for: program.version) }) ?? ofFamily.first {
+                return insert(at: i)
+            }
+            guard let blank = isV20 ? program.sideA.map(DiskDrive.blankStorage20) : (program.sideA ?? program.sideB).map(DiskDrive.blankStorage)
+            else { return false }
+            shelf.append(Item(disk: .storage, version: nil, name: DiskDrive.storageName(for: program.version), bytes: blank, isV20: isV20))
+            return insert(at: shelf.count - 1)
+        }
+        let sides = shelf.indices.filter { shelf[$0].disk == disk && shelf[$0].isV20 == isV20 }
+        guard let i = sides.first(where: { shelf[$0].version == program.version }) ?? sides.first else { return false }
+        return insert(at: i)
+    }
+
+    /// Puts the shelf's disk `i` in the drive (the app's Drive menu).  A
+    /// program side of another version: the game goes on in that version
+    /// once the loader boots from it.  False for a disk of the other
+    /// family (v2.0's on v1.x's loader or the other way): it can't read it.
+    @discardableResult
+    func insert(at i: Int) -> Bool {
+        guard shelf.indices.contains(i), shelf[i].isV20 == isV20 else { return false }
+        let item = shelf[i]
+        if item.disk == .storage {
+            storageIndex = i
+        } else if item.version != program.version, item.version != nil {
+            var set = DiskSet(version: item.version)
+            for d in shelf where d.disk != .storage && d.version == item.version {
+                guard let side = d.disk.side, set.disk(side) == nil, let image = try? DiskImage(name: d.name, bytes: d.bytes) else { continue }
+                switch side {
+                case .a: set.sideA = image
+                case .b: set.sideB = image
+                case .c: set.sideC = image
                 }
             }
+            program = set
         }
-        inserted = disk
+        insertedIndex = i
         return true
     }
 
-    /// The name of `disk`'s image, nil if it isn't there.
-    func name(of disk: Disk) -> String? {
-        switch disk {
-        case .sideA: program.sideA?.name
-        case .sideB: program.sideB?.name
-        case .sideC: program.sideC?.name
-        case .storage: storage?.name
-        }
+    /// The disks the drive can take (`insert(at:)`), by shelf index.
+    var choices: [(index: Int, item: Item)] {
+        shelf.indices.filter { shelf[$0].isV20 == isV20 }.map { ($0, shelf[$0]) }
     }
 
     /// The whole of the disk in the drive, in DOS order (as a .dsk).
     private var image: [UInt8]? {
-        switch inserted {
-        case .sideA: program.sideA?.data
-        case .sideB: program.sideB?.data
-        case .sideC: program.sideC?.data
-        case .storage: storage?.bytes
-        case nil: nil
-        }
+        insertedIndex.map { shelf[$0].bytes }
     }
 
     /// Track 0 of the disk in the drive, its 16 sectors in DOS order, as boot
@@ -139,10 +199,11 @@ nonisolated final class DiskDrive {
 
     /// Writes a sector; RWTS's return code (0: written).
     func write(track: Int, sector: Int, bytes: [UInt8]) -> UInt8 {
-        guard inserted == .storage, storage != nil else { return inserted == nil ? DiskDrive.driveError : DiskDrive.writeProtected }
+        guard let i = insertedIndex else { return DiskDrive.driveError }
+        guard shelf[i].disk == .storage else { return DiskDrive.writeProtected }
         let offset = DiskImage.offset(page: track * 16 + sector)
-        storage!.bytes.replaceSubrange(offset ..< offset + 256, with: bytes)
-        written = true
+        shelf[i].bytes.replaceSubrange(offset ..< offset + 256, with: bytes)
+        shelf[i].written = true
         return 0
     }
 
@@ -150,9 +211,10 @@ nonisolated final class DiskDrive {
     /// NEW_STORAGE_DISK asks for a blank disk and warns that it will be erased;
     /// the app's blank disk is its storage disk).
     func format() -> UInt8 {
-        guard insert(.storage) else { return DiskDrive.driveError }
-        storage!.bytes = [UInt8](repeating: 0, count: DiskImage.size)
-        written = true
+        if inserted != .storage, !insert(.storage) { return DiskDrive.driveError }
+        guard let i = insertedIndex else { return DiskDrive.driveError }
+        shelf[i].bytes = [UInt8](repeating: 0, count: DiskImage.size)
+        shelf[i].written = true
         return 0
     }
 
@@ -167,21 +229,23 @@ nonisolated final class DiskDrive {
     /// Writes block `n`; the ProDOS driver's error (0: written, $27 I/O
     /// error, $2B write-protected, $2F no disk).
     func write(block n: Int, bytes: [UInt8]) -> UInt8 {
-        guard inserted != nil else { return 0x2F }
-        guard inserted == .storage, storage != nil else { return 0x2B }
+        guard let i = insertedIndex else { return 0x2F }
+        guard shelf[i].disk == .storage else { return 0x2B }
         guard n < DiskImage.blocks, bytes.count == 512 else { return 0x27 }
         for (k, offset) in DiskImage.offsets(block: n).enumerated() {
-            storage!.bytes.replaceSubrange(offset ..< offset + 256, with: bytes[k * 256 ..< k * 256 + 256])
+            shelf[i].bytes.replaceSubrange(offset ..< offset + 256, with: bytes[k * 256 ..< k * 256 + 256])
         }
-        written = true
+        shelf[i].written = true
         return 0
     }
 
-    /// The storage disk if the game wrote on it since the last call.
-    func takeWritten() -> DiskImage? {
-        guard written, let storage else { return nil }
-        written = false
-        return try? DiskImage(name: storage.name, bytes: storage.bytes)
+    /// The storage disks the game wrote on since the last call.
+    func takeWritten() -> [DiskImage] {
+        shelf.indices.compactMap { i in
+            guard shelf[i].written else { return nil }
+            shelf[i].written = false
+            return try? DiskImage(name: shelf[i].name, bytes: shelf[i].bytes)
+        }
     }
 
     /// A storage disk as the loader makes one (NEW_STORAGE_DISK): formatted,

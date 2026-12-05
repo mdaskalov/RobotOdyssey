@@ -357,24 +357,36 @@ nonisolated final class Machine {
 /// player's and asks whether the player looks out of a robot
 /// (`LDA OBJ_ROOM / STA CURRENT_ROOM / JSR PLAYER_IN_ROBOT`), up to
 /// `JSR FLIP_PAGE`.  In between come the engine's drawing routines and the
-/// world's own (sprites of its puzzles, code rooms...).
+/// world's own (sprites of its puzzles, code rooms...).  Robotropolis
+/// Preview's player never enters a robot: its draw starts with
+/// `JSR DRAW_ROOM_TILES`; and its main loop is a subroutine, the tick its
+/// demo engine calls (`Preview20Symbols.tick`).
 nonisolated struct DrawPhase {
     let start: Int
     let end: Int
-    /// First instruction of the main loop (where the start-up code arrives).
+    /// First instruction of the main loop (where the start-up code arrives),
+    /// the Preview's tick: each tick starts there.
     let loopStart: Int
 
-    init?(in mem: [UInt8]) {
+    /// The draw phase of the world in `mem`, whose engine `symbols` names
+    /// (nil: an unknown version's, which has a main loop of its own).
+    init?(in mem: [UInt8], symbols: (any EngineSymbols)?) {
         let setRoom = WorldBuilder.instruction(0xAD, \.objRoom) + WorldBuilder.instruction(0x8D, \.currentRoom) + [0x20]
         guard let set = WorldBuilder.find(setRoom, in: mem, from: 0x0803, to: 0x2000),
               let flip = WorldBuilder.find(WorldBuilder.instruction(0x20, \.flipPage), in: mem, from: set, to: 0x2000)
         else { return nil }
+        let drawsTiles = Array(mem[set + 6 ..< set + 9]) == WorldBuilder.instruction(0x20, \.drawRoomTiles)
+        start = drawsTiles ? set + 6 : set + 9
+        end = flip
+        if let preview = symbols as? Preview20Symbols {
+            guard preview.tick.address < set else { return nil }
+            loopStart = preview.tick.address
+            return
+        }
         // The loop ends with a JMP back to its start, a little after the flip.
         guard let jmp = (flip ..< flip + 0x40).first(where: { a in
             mem[a] == 0x4C && Int(mem[a + 1]) | Int(mem[a + 2]) << 8 < set && Int(mem[a + 2]) >= 0x08
         }) else { return nil }
-        start = set + 9
-        end = flip
         loopStart = Int(mem[jmp + 1]) | Int(mem[jmp + 2]) << 8
     }
 
@@ -460,7 +472,7 @@ nonisolated final class GameScreen {
     }
 
     init(world: World) throws {
-        guard let phase = DrawPhase(in: world.mem) else { throw Failure.noMainLoop }
+        guard let phase = DrawPhase(in: world.mem, symbols: world.symbols) else { throw Failure.noMainLoop }
         self.phase = phase
         let machine = Machine(memory: world.mem, bank1: world.bank1, variant: world.codeCheck?.variant)
         machine.stirRandom()

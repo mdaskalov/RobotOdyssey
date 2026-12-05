@@ -396,6 +396,11 @@ nonisolated class GameSymbols: SymbolMap, @unchecked Sendable {
     let lastPaddleY = Byte(0xA90A)
     let lastPaddleX = Byte(0xA90B)
     let readInput = Routine(0xA90C, code: 0xA90C ..< 0xA934, md5: "778a00d2dda0dcb862303fbbb964f705")
+
+    /// READ_INPUT after READ_DEVICE: the move limited (LIMIT_MOVE $FF), the
+    /// walls (WALLS_ON) and the screen's edges kept, the player moved
+    /// (MOVE_OBJECT).  The Preview's demo jumps here with its own move.
+    let movePlayer = Routine(0xA919)
     let keepOnScreen = Routine(0xA934, code: 0xA934 ..< 0xA979, md5: "3063e404b814dba1380f1a74ce43ef31")
 
     /// The screen's edges a move stops at: right and left, top and bottom.

@@ -9,8 +9,9 @@ import Foundation
 /// (RobotOdyssey.sym, RobotOdyssey_v1.0.sym).  Docs/Symbols.md.
 /// Version 2.0's (side A): the v1.1 class's names, each address
 /// carried over by `Data/ro_port20.py` (v1.1's engine code aligned with
-/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit.
-nonisolated final class Levels20Symbols: GameSymbols, EngineSymbols, @unchecked Sendable {
+/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit,
+/// but for the part from `// MARK: v2.0's own` on, which it keeps.
+nonisolated final class Levels20Symbols: GameSymbols, ToolSymbols, @unchecked Sendable {
     let build = EngineBuild.levels
     let version = Version.v2_0
 
@@ -281,4 +282,62 @@ nonisolated final class Levels20Symbols: GameSymbols, EngineSymbols, @unchecked 
     let drawWires = Routine(0xFC62)
     let keepMove = Routine(0xFE18, code: 0xFE18 ..< 0xFE25, md5: "5f7d7208256634c40d8a61c77538e101")
     let engFE25 = Routine(0xFE25)
+
+    // MARK: v2.0's own
+
+    // The chips (Docs/Engine.md, *Chips*), mapped in v2.0 first; kept by
+    // Data/ro_port20.py when it writes the class again.
+
+    /// The part of the chip being run (CHIP_RUN's program pointer, past each
+    /// part by CHIP_ADVANCE) and the start of that chip, nested or not: its
+    /// outputs' offsets count from it.
+    let chipPart = Word(0x20)
+    let chipBase = Word(0x22)
+
+    /// CHIP_RUN's stack of chips, high and low bytes: entry 0 the chip
+    /// CHIPS_EVAL runs (its page), then each nested chip being run.
+    let chipNestHigh = Table(0xBF49)
+    let chipNestLow = Table(0xBF71)
+
+    /// The chips' pages: chip n's program at $D000 + $400n ($D0, $D4 ...
+    /// $EC; chips 0-3 in language card bank 1, 4-7 at $E000-$EFFF).
+    let chipPages = Table(0xF000)
+
+    /// The entries on CHIP_NEST_HIGH/LOW above the first.
+    let chipNestDepth = Byte(0xF04A)
+
+    /// CHIP_PART += A.
+    let chipAdvance = Routine(0xF1FA)
+
+    /// Outputs waiting on the stack for CHIP_FLUSH (address and value each).
+    let chipQueued = Byte(0xF206)
+
+    /// The value an output list writes.
+    let chipValue = Byte(0xF207)
+
+    /// Runs the chip at CHIP_PART: opcodes 1-3 AND, XOR, OR of two input
+    /// bytes, 4 NOT, 5 a flip-flop, 6 a nested chip, 7 the nodes and the end.
+    let chipRun = Routine(0xF208)
+
+    /// Writes CHIP_VALUE to an output list (offsets from CHIP_BASE, $FF
+    /// ends it): at once to a byte at or after CHIP_PART, else queued.
+    let chipOutputs = Routine(0xF2D9)
+
+    /// The same, all at once (CHIP_FLUSH's).
+    let chipOutputsNow = Routine(0xF345)
+
+    /// Opcode 7: each list copies its first byte to the others at once; an
+    /// empty list ends the chip: CHIP_FLUSH, then on in the chip it is
+    /// nested in.
+    let chipNodes = Routine(0xF36A)
+
+    /// Writes the queued outputs, last queued first.
+    let chipFlush = Routine(0xF3EB)
+
+    /// Opcode 6: CHIP_FLUSH, the nested chip onto the stack, run from its
+    /// program (its start + 8).
+    let chipNested = Routine(0xF415)
+
+    /// CHIPS_EVAL's chip, 7 down to 0.
+    let chipIndex = Byte(0xF56A)
 }

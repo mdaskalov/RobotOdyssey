@@ -2,7 +2,7 @@
 """The v1.1 engine symbols carried over to v2.0.
 
 Usage:
-  ro_port20.py V11_A V11_B V20_A V20_B V20_C [levels|kit|lab] [--swift]
+  ro_port20.py V11_A V11_B V20_A V20_B V20_C [levels|kit|lab|preview] [--swift]
 
 v2.0's engines are v1.1's code assembled with things in other places
 (Docs/DiskLayout.md, *Version 2.0*).  For each engine build, every piece of
@@ -21,7 +21,25 @@ where the version decides) gets its v2.0 address:
 Prints `name v1.1 v2.0 how` per symbol; `--swift` the whole class for
 v2.0 (`<Build>20Symbols`: the v1.1 class with the v2.0 addresses, the
 version's choices resolved, the code fingerprints made from v2.0's bytes,
-`// v2.0: nearby?` where unsure).  The disks: .dsk or .woz.
+`// v2.0: nearby?` where unsure), then the part from `// MARK: v2.0's own`
+on as the existing file has it (hand-written: what only v2.0 has been
+looked at for, as the chips).  The disks: .dsk or .woz.
+
+preview: Robotropolis Preview's engine (side B) is the kit's of v2.0
+(`Kit20Symbols`, side C) cut down and its pieces put together anew: the
+$D000 piece holds parts of the kit's $B900, $D000 and $F000 pieces, each
+at a shift of its own (Docs/DiskLayout.md, *Robotropolis Preview*).  So
+the alignment looks for moved code: both sides as instructions with their
+absolute operands left out, the longest runs that agree first (at least
+PREVIEW_MIN bytes), wherever they lie; the operands of paired
+instructions vote as above.  A symbol that comes out neither by operand
+nor aligned isn't in the Preview, nor is a name of `ToolSymbols` that no
+code of the Preview uses (its bytes may be left, as the pins' tables): it
+is left out of the class (the Preview conforms to `EngineSymbols` only);
+any other name is marked `// Preview: …`.  `--swift` writes `Preview20Symbols`: the kit's
+names carried, code fingerprints the Preview's (each range's ends carried
+on their own), and the part from `// MARK: the Preview's own` on as the
+existing Preview20Symbols.swift has it (hand-written).
 """
 import difflib
 import hashlib
@@ -30,6 +48,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import apple2kit_data  # noqa: F401  (Apple2Kit's Data/ on the path: dis6502)
+from dis6502 import OPS, _modes
 from ro_disk import Disk
 
 SYMBOLS = Path(__file__).resolve().parent.parent / "RobotOdyssey" / "Symbols"
@@ -160,7 +180,8 @@ def swift_class(build, pieces, byte_map, votes, v2):
         if f"class {old}" in line:
             out += [f"/// Version 2.0's ({WHERE[build]}): the v1.1 class's names, each address",
                     "/// carried over by `Data/ro_port20.py` (v1.1's engine code aligned with",
-                    "/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit."]
+                    "/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit,",
+                    "/// but for the part from `// MARK: v2.0's own` on, which it keeps."]
             line = line.replace(f"class {old}", f"class {new}")
         if line == "    let version: Version":
             line = "    let version = Version.v2_0"
@@ -182,7 +203,213 @@ def swift_class(build, pieces, byte_map, votes, v2):
             if not (how in ("operand", "aligned") or how.startswith("operand (")):
                 line += f"       // v2.0: {how}"
         out.append(line)
+    close = len(out) - 1 - out[::-1].index("}")
+    out[close:close] = kept_own(SYMBOLS / f"{new}.swift", V20_OWN)
     return "\n".join(out) + "\n"
+
+
+def kept_own(path, mark):
+    """The hand-written part of an existing class: from `mark` to its
+    closing brace, after a blank line ([] if there is none)."""
+    if not path.exists():
+        return []
+    old = path.read_text().splitlines()
+    if mark not in old:
+        return []
+    end = len(old) - 1 - old[::-1].index("}")
+    return [""] + old[old.index(mark):end]
+
+
+# Robotropolis Preview: the kit's v2.0 pieces (side C) and the Preview's
+# (side B; its own code and engine, the world tables it reads past $7F80).
+PREVIEW_FROM = [("C", 8, 0x14C0, 0x0B1C), ("C", 14, 0xB900, 0x0572), ("C", 17, 0xD000, 0x0FF2),
+                ("C", 25, 0xF000, 0x0C76)]
+PREVIEW_TO = [("B", 113, 0x0803, 0x0BAE), ("B", 119, 0x14C0, 0x0AF6), ("B", 141, 0x7F80, 0x0818),
+              ("B", 146, 0x8880, 0x0440), ("B", 151, 0xD000, 0x0F65), ("B", 159, 0xE000, 0x00CE),
+              ("B", 160, 0xE470, 0x0BD0)]
+PREVIEW_MIN = 24            # bytes a run of moved code must have: shorter ones pair look-alikes
+PREVIEW_OWN = "    // MARK: the Preview's own"
+V20_OWN = "    // MARK: v2.0's own"
+LENGTHS = {op: _modes[mode] for op, (_, mode) in OPS.items()}
+
+
+def instruction_tokens(data):
+    """A token per byte, the code read as instructions from the start: the
+    opcode, the bytes of an absolute operand as one token that any address
+    matches (the code moved), other operands as they are."""
+    out, i = [], 0
+    while i < len(data):
+        n = LENGTHS.get(data[i], 1)
+        n = n if i + n <= len(data) else 1
+        out.append(("op", data[i]))
+        if n == 3 and data[i] in ABSOLUTE:
+            out += [("address",), ("address",)]
+        else:
+            out += [("byte", b) for b in data[i + 1:i + n]]
+        i += n
+    return out
+
+
+def align_moved(v2, pieces_from, pieces_to, least=PREVIEW_MIN):
+    """`align` for code that moved: byte map from -> to, operand votes."""
+    def side(pieces):
+        tokens, addresses, mem = [], [], {}
+        for s, block, address, length in pieces:
+            data = v2[s].read_blocks(block, length)
+            tokens += instruction_tokens(data) + [("end", s, address)]
+            addresses += list(range(address, address + length)) + [None]
+            for k, b in enumerate(data):
+                mem[address + k] = b
+        return tokens, addresses, mem
+    x, xa, xm = side(pieces_from)
+    y, ya, ym = side(pieces_to)
+    # Runs that agree, from each `least`-long seed, extended as far as they go.
+    seeds = defaultdict(list)
+    for j in range(len(y) - least + 1):
+        seeds[tuple(y[j:j + least])].append(j)
+    runs = []
+    for i in range(len(x) - least + 1):
+        for j in seeds.get(tuple(x[i:i + least]), ()):
+            if i and j and x[i - 1] == y[j - 1]:
+                continue                                # inside a run found from further back
+            n = 0
+            while i + n < len(x) and j + n < len(y) and x[i + n] == y[j + n]:
+                n += 1
+            runs.append((n, i, j))
+    # The longest first; one that meets a byte already paired goes on in its parts.
+    import heapq
+    heap = [(-n, i, j) for n, i, j in runs]
+    heapq.heapify(heap)
+    used_x, used_y, pairs = set(), set(), {}
+    while heap:
+        n, i, j = heapq.heappop(heap)
+        n = -n
+        if n < least:
+            break
+        clash = next((k for k in range(n) if i + k in used_x or j + k in used_y), None)
+        if clash is not None:
+            k = clash
+            while k < n and (i + k in used_x or j + k in used_y):
+                k += 1
+            for part in ((clash, i, j), (n - k, i + k, j + k)):
+                if part[0] >= least:
+                    heapq.heappush(heap, (-part[0], part[1], part[2]))
+            continue
+        for k in range(n):
+            used_x.add(i + k)
+            used_y.add(j + k)
+            pairs[i + k] = j + k
+    byte_map, votes = {}, defaultdict(Counter)
+    for i, j in pairs.items():
+        if xa[i] is not None and ya[j] is not None:
+            byte_map[xa[i]] = ya[j]
+    for a, b in byte_map.items():
+        op = xm[a]
+        if op != ym[b] or byte_map.get(a + 1) != b + 1 or byte_map.get(a + 2) != b + 2:
+            continue
+        if op in ABSOLUTE:
+            votes[xm[a + 1] | xm[a + 2] << 8][ym[b + 1] | ym[b + 2] << 8] += 1
+        if op in IMMEDIATE and xm.get(a + 2) in IMMEDIATE and ym.get(b + 2) == xm[a + 2] \
+                and byte_map.get(a + 3) == b + 3:
+            votes[xm[a + 1] | xm[a + 3] << 8][ym[b + 1] | ym[b + 3] << 8] += 1
+    return byte_map, votes
+
+
+def found(how):
+    return how in ("operand", "aligned") or how.startswith("operand (")
+
+
+def in_preview(name, how, tools):
+    """A name the Preview has: found, and a tool's used by its code."""
+    return found(how) and (name not in tools or how.startswith("operand"))
+
+
+def tool_names():
+    """The names `ToolSymbols` adds to `EngineSymbols` (EngineSymbols.swift)."""
+    text = (SYMBOLS / "EngineSymbols.swift").read_text()
+    body = text[text.index("protocol ToolSymbols"):]
+    return set(re.findall(r"var (\w+):", body))
+
+
+def preview_symbols(byte_map, votes):
+    """[(name, kind, kit address, Preview address, how)] of `Kit20Symbols`."""
+    out = []
+    for line in (SYMBOLS / "Kit20Symbols.swift").read_text().splitlines():
+        m = re.match(r"\s*let (\w+) = (Byte|Word|Table|Routine|Sprite)\(0x([0-9A-F]+)", line)
+        if m:
+            address = int(m.group(3), 16)
+            out.append((m.group(1), m.group(2), address, *carry(address, byte_map, votes)))
+    return out
+
+
+def preview_class(byte_map, votes, v2):
+    """`Preview20Symbols`: `Kit20Symbols` with the Preview's addresses
+    (`carry`), its code fingerprints, the names it hasn't left out, then the
+    hand-written part of the existing file."""
+    mem = bytearray(0x10000)
+    mem[0x9500:0x9500 + 0x23D7] = v2["A"].read_blocks(91, 0x23D7)
+    for side, block, address, length in PREVIEW_TO:
+        mem[address:address + length] = v2[side].read_blocks(block, length)
+    tools = tool_names()
+    lines = (SYMBOLS / "Kit20Symbols.swift").read_text().splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith("///"))
+    head = next(i for i, l in enumerate(lines) if "final class Kit20Symbols" in l)
+    out = lines[:start] + [
+        "/// Robotropolis Preview's engine (side B) by name: the kit's of v2.0",
+        "/// (`Kit20Symbols`) cut down and put together anew – the robots, their",
+        "/// circuits and drawing, the wires, without the player's tools",
+        "/// (`ToolSymbols`) – each address carried over by `Data/ro_port20.py`",
+        "/// (the kit's code found where it moved), the code fingerprints the",
+        "/// Preview's; then its own: the demo engine that runs the world's tick,",
+        "/// the message windows (Docs/DiskLayout.md, *Robotropolis Preview*).",
+        "/// With `GameSymbols`, its parent, all the Preview has",
+        "/// (RobotOdysseyPreview_v2.0.sym).  Regenerate rather than edit, but for",
+        "/// the part from `// MARK: the Preview's own` on.",
+        "nonisolated final class Preview20Symbols: GameSymbols, EngineSymbols, @unchecked Sendable {"]
+    for line in lines[head + 1:]:
+        if line == "}":
+            break
+        if line == "    let build = EngineBuild.kit":
+            line = "    let build = EngineBuild.preview"
+        m = re.match(r"(\s*let (\w+) = (?:Byte|Word|Table|Routine|Sprite)\()0x([0-9A-F]+)(.*)", line)
+        if m:
+            address = int(m.group(3), 16)
+            moved, how = carry(address, byte_map, votes)
+            if m.group(2) in tools and not in_preview(m.group(2), how, tools):
+                while out and out[-1].strip().startswith("///"):
+                    out.pop()                           # its comment goes with it
+                continue
+            rest = m.group(4)
+            code = re.search(r"code: (.*?), md5: \"[0-9a-f]*\"", rest)
+            if code:
+                ranges = [tuple(carry(int(x, 16), byte_map, votes)[0] for x in r)
+                          for r in re.findall(r"0x([0-9A-F]+) \.\.< 0x([0-9A-F]+)", code.group(1))]
+                md5 = hashlib.md5(b"".join(bytes(mem[a:b]) for a, b in ranges)).hexdigest()
+                text = ", ".join(f"0x{a:04X} ..< 0x{b:04X}" for a, b in ranges)
+                rest = rest.replace(code.group(0), f"code: {text}, md5: \"{md5}\"")
+            line = f"{m.group(1)}0x{moved:04X}{rest}"
+            if not found(how):
+                line += f"       // Preview: {how}"
+        out.append(line)
+    # Sections left empty go, and blank lines twice.
+    tidy = []
+    for line in out:
+        if line == "" and tidy and tidy[-1] == "":
+            continue
+        if (line == "" or line.startswith("    // MARK:")) and tidy and tidy[-1].startswith("    // MARK:"):
+            if line.startswith("    // MARK:"):
+                tidy.pop()
+                while tidy and tidy[-1] == "":
+                    tidy.pop()
+                tidy.append("")
+            elif line == "":
+                tidy.append(line)
+                continue
+        tidy.append(line)
+    while tidy and (tidy[-1] == "" or tidy[-1].startswith("    // MARK:")):
+        tidy.pop()
+    own = kept_own(SYMBOLS / "Preview20Symbols.swift", PREVIEW_OWN)
+    return "\n".join(tidy + own + ["}"]) + "\n"
 
 
 def main(args):
@@ -193,7 +420,18 @@ def main(args):
         return 2
     v1 = {"A": Disk(args[0]), "B": Disk(args[1])}
     v2 = {"A": Disk(args[2]), "B": Disk(args[3]), "C": Disk(args[4])}
-    for build in args[5:] or list(PIECES):
+    for build in args[5:] or list(PIECES) + ["preview"]:
+        if build == "preview":
+            byte_map, votes = align_moved(v2, PREVIEW_FROM, PREVIEW_TO)
+            if swift:
+                sys.stdout.write(preview_class(byte_map, votes, v2))
+                continue
+            print("// Kit20Symbols → Robotropolis Preview")
+            tools = tool_names()
+            for name, kind, address, new, how in preview_symbols(byte_map, votes):
+                mark = "" if in_preview(name, how, tools) else "  (not in the Preview)" if name in tools else "  (unsure)"
+                print(f"{name:28} {kind:8} ${address:04X} -> ${new:04X}  {how}{mark}")
+            continue
         byte_map, votes = align(v1, v2, PIECES[build])
         if swift:
             sys.stdout.write(swift_class(build, PIECES[build], byte_map, votes, v2))

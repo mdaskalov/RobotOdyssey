@@ -9,8 +9,9 @@ import Foundation
 /// (RobotOdysseyLab.sym).  Docs/Symbols.md.
 /// Version 2.0's (side B: the Innovation Lab and Chip Design): the v1.1 class's names, each address
 /// carried over by `Data/ro_port20.py` (v1.1's engine code aligned with
-/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit.
-nonisolated final class Lab20Symbols: GameSymbols, EngineSymbols, @unchecked Sendable {
+/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit,
+/// but for the part from `// MARK: v2.0's own` on, which it keeps.
+nonisolated final class Lab20Symbols: GameSymbols, ToolSymbols, @unchecked Sendable {
     let build = EngineBuild.lab
     let version = Version.v2_0
 
@@ -199,4 +200,64 @@ nonisolated final class Lab20Symbols: GameSymbols, EngineSymbols, @unchecked Sen
 
     /// The wire being made, white, from where it started to the tip + (2, 4).
     let drawSolderWire = Routine(0xFAE8, guess: true)
+
+    // MARK: v2.0's own
+
+    // The chips and the burner (Docs/Engine.md, *Chips*), mapped in v2.0
+    // first; kept by Data/ro_port20.py when it writes the class again.  The
+    // lab runs the chips with the levels' code, moved to $1BA1-$1F68 and
+    // its stack to $F049.
+
+    /// The part of the chip being run and the start of that chip
+    /// (`Levels20Symbols`).
+    let chipPart = Word(0x20)
+    let chipBase = Word(0x22)
+
+    /// CHIP_PART += A.
+    let chipAdvance = Routine(0x1BA1)
+
+    /// Outputs waiting on the stack for CHIP_FLUSH, the value an output list
+    /// writes.
+    let chipQueued = Byte(0x1BAD)
+    let chipValue = Byte(0x1BAE)
+
+    /// Runs the chip at CHIP_PART (`Levels20Symbols.chipRun`).
+    let chipRun = Routine(0x1BAF)
+    let chipOutputs = Routine(0x1C80)
+    let chipOutputsNow = Routine(0x1CEC)
+    let chipNodes = Routine(0x1D11)
+    let chipFlush = Routine(0x1D92)
+    let chipNested = Routine(0x1DBC)
+
+    /// Each tick after the chips (and from the world's code): the values
+    /// between the chips' programs and their objects' pins.
+    let chipPinsUpdate = Routine(0x1DF4, guess: true)
+
+    /// CHIPS_EVAL's chip, 7 down to 0; runs the 8 chips.
+    let chipIndex = Byte(0x1F11)
+    let chipsEval = Routine(0x1F12)
+
+    /// Every chip's object ($E7-$EE) in colour 6, but the burner's while
+    /// it flashes.
+    let chipsColour = Routine(0x1F50)
+
+    /// An empty chip's 11 bytes (8 pins, then 07 FF FF): what the
+    /// Innovation Lab's burner leaves in a chip when the burn fails.
+    let emptyChip = Table(0x1F69)
+
+    /// The chip object in the burner's socket, 0 none.
+    let burnerChip = Byte(0x1F74, guess: true)
+
+    /// The chips' pages (`Levels20Symbols.chipPages`).
+    let chipPages = Table(0xF000)
+
+    /// The flashes left while a chip burns, 7 down to 0 (its colour from
+    /// the table at $70DC).
+    let burnFlashes = Byte(0xF048)
+
+    /// CHIP_RUN's stack of chips: its entries above the first, high and
+    /// low bytes.
+    let chipNestDepth = Byte(0xF049)
+    let chipNestHigh = Table(0xF04A)
+    let chipNestLow = Table(0xF072)
 }

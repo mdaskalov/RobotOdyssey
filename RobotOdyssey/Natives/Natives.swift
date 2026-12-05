@@ -55,8 +55,11 @@ nonisolated struct Native {
     }
 
     /// The natives of a world of `variant`: engine main's, then its engine's.
+    /// The Preview has none (2026-12-02): its narration windows draw over
+    /// the sprites on the page, which a sprites' layer over the page would
+    /// cover; it runs as the Apple does.
     static func all(_ variant: Variant) -> [Native] {
-        main + (robots[variant] ?? [])
+        variant.engine == .preview ? [] : main + (robots[variant] ?? [])
     }
 
     /// Engine main's natives: the same in every world and version.

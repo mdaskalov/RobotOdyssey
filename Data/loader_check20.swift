@@ -64,7 +64,7 @@ final class Session {
     let drive: DiskDrive
 
     init(_ world: World, disks: DiskSet, storage: DiskImage? = nil) throws {
-        guard let phase = DrawPhase(in: world.mem) else { throw GameScreen.Failure.noMainLoop }
+        guard let phase = DrawPhase(in: world.mem, symbols: world.symbols) else { throw GameScreen.Failure.noMainLoop }
         machine = Machine(memory: world.mem, bank1: world.bank1, variant: world.codeCheck?.variant)
         machine.stirRandom()
         machine.apple.cpu.sp = 0xFF
@@ -159,7 +159,7 @@ struct LoaderCheck20 {
         let (worlds, errors) = WorldBuilder(disks: set).buildAll()
         print(String(format: "build: %d worlds in %.2f s", worlds.count, Date().timeIntervalSince(start)))
         errors.forEach { fail("build: \($0)") }
-        for w in worlds where DrawPhase(in: w.mem) == nil { print("  \(w.name): no main loop found") }
+        for w in worlds where DrawPhase(in: w.mem, symbols: w.symbols) == nil { print("  \(w.name): no main loop found") }
         func scenario(_ name: String, _ run: () throws -> Void) {
             guard only == nil || only == name || (name == "save" && ["restore", "new"].contains(only)) else { return }
             do { try run() } catch { fail("\(error)") }
@@ -221,7 +221,7 @@ struct LoaderCheck20 {
             try session.run(8)
             if n == 0 { png(session, "menu") }
             let ok = try session.type(Array(repeating: space, count: n) + [ret] + (n <= 1 ? [ret] : []), limit: 60) {
-                session.loop.worldsLoaded >= 1 && (!session.loop.inLoader || id == "preview")
+                session.loop.worldsLoaded >= 1 && !session.loop.inLoader
             }
             try session.run(1)
             png(session, "menu-\(id)")
@@ -230,7 +230,7 @@ struct LoaderCheck20 {
                 continue
             }
             if session.loop.loadedWorld?.id != id { fail("the loader started \(session.loop.loadedWorld?.name ?? "an unknown world"), not \(id)") }
-            guard let world = worlds.first(where: { $0.id == id }), DrawPhase(in: world.mem) != nil else { continue }
+            guard let world = worlds.first(where: { $0.id == id }), DrawPhase(in: world.mem, symbols: world.symbols) != nil else { continue }
             let built = try Session(world, disks: set).loop.memory
             print("  \(session.loop.loadedWorld?.name ?? "?") arrived; differs from WorldBuilder20's after start-up:",
                   describe(differences(session.loop.memory, built, in: 0x0800 ..< 0x2000) + differences(session.loop.memory, built, in: 0x6000 ..< 0x10000)))

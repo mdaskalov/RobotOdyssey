@@ -105,8 +105,12 @@ drawn, no glyph is left as the Apple's pixels, none with the switch off.
 The menu's DRAW_PICTURE and XOR_BLOCK are natives too, where a JSR calls
 them: Swift in place of their code (`MenuDrawing.installMenuNatives`).
 
-The disks are what `DiskDrive` has: the program disk's two sides of the
-world's version and one storage disk. The program disk is write‑protected,
+The disks are what `DiskDrive` has on its shelf: every disk open in the app
+– the program sides of all versions and all storage disks. The loader runs
+the world's version; where it asks for a side it gets that version's, else
+the same side of another version of its family (v1.0 and v1.1; v2.0 alone),
+and the game goes on in that version once the loader boots from it. Disks
+of the other family aren't offered: the loader can't read them. The program disk is write‑protected,
 as the originals are. Sectors are by track and the loader's sector number,
 which is a page's place in its track (`DiskImage.page`; RWTS's skew table
 $5CB8 and the .dsk's DOS order cancel out to it).
@@ -121,7 +125,8 @@ another in.
 ## The storage disk
 
 The drive gets the loaded storage disk named `save.dsk`, else the first
-storage disk loaded. Without one it makes a blank `save.dsk` (as the
+storage disk loaded; another put in with *Drive* is the one the loader gets
+from then on. Without one it makes a blank `save.dsk` (as the
 loader's NEW_STORAGE_DISK would, `DiskDrive.blankStorage`) when the loader
 first asks for a storage disk. The loader's *C* (“to Create a New STORAGE
 disk, insert a BLANK disk and press C”) formats the storage disk, after the

@@ -36,7 +36,8 @@ final class ViewerModel {
             if oldValue != selectedWorldID {
                 if !keepingGame {
                     // Chosen in the sidebar: a game stays where it is (`Game.loop`), without
-                    // Play, and goes on as it was left once its world is chosen again.
+                    // Play, and goes on as it was left once its world is chosen again –
+                    // the Preview's too, so Play stays in its world as in the others'.
                     if let key = oldValue.flatMap(game(in:)) { leaveGame(key) }
                     let back = selectedWorldID.flatMap(game(in:)).flatMap { games[$0]?.left }
                     playing = back?.playing ?? false
@@ -45,6 +46,8 @@ final class ViewerModel {
                 }
                 thumbnails.removeAll()
                 selection = nil
+                selectedChip = nil
+                chipMoves.removeAll()
                 if let w = selectedWorld, !w.isRoomUsed(selectedRoom) {
                     selectedRoom = (0 ..< World.roomCount).first { w.isRoomUsed($0) } ?? 0
                 }
@@ -61,6 +64,14 @@ final class ViewerModel {
     }
     /// An object, another sprite drawn or a wire of the selected room (`contents`).
     var selection: RoomItem?
+    /// Where the chip view's parts and pins were dragged: by the chip (a
+    /// nested one too) whose schematic they are in, by part id or pin byte.
+    var chipMoves: [ChipProgram: [Int: CGSize]] = [:]
+    /// The chip chosen in the details' Chips (0-7, shown 1-8): while they are shown,
+    /// the canvas shows what is inside it (`shownChip`, `ChipView`).
+    var selectedChip: Int?
+    /// The chip the canvas shows in place of the room, if any.
+    var shownChip: Int? { showDetails && detail == .chips ? selectedChip : nil }
     /// How the Apple's pixels are coloured (the toolbar's Display), kept.
     var mode = UserDefaults.standard.string(forKey: "displayMode").flatMap(Screen.Style.init(rawValue:)) ?? .color {
         didSet {
@@ -261,6 +272,20 @@ final class ViewerModel {
         }
     }
 
+    /// `world` is Robotropolis Preview.  Its demo is one sequence through
+    /// its rooms, so they're not shown running on their own: without its game the
+    /// rooms are drawn as it starts (no loop runs), and its game runs in
+    /// Play only (`loopStopped`).  Like any game it stays when another world
+    /// is chosen, going on as it was left (Restart starts it again).
+    private func isPreview(_ world: World.ID) -> Bool {
+        groups.lazy.flatMap(\.worlds).first { $0.id == world }?.engine == .preview
+    }
+
+    /// The selected world's loop stands still outside Play: the Preview's (`isPreview`).
+    private var loopStopped: Bool {
+        !playing && selectedWorldID.map(isPreview) == true
+    }
+
     /// A game's world is left for another: how it was shown, kept for coming back.
     private func leaveGame(_ key: String) {
         var images = thumbnails.images
@@ -325,11 +350,22 @@ final class ViewerModel {
     /// (`PageLayers.screen(_:hiding:)`).
     var hiddenLayers: Set<UInt8> = [] {
         didSet {
-            loop?.loop.discardedLayers = hiddenLayers.subtracting([0])
+            if let loop = loop?.loop { discardLayers(loop) }
             liveSource = nil                        // the frame made again
             showLive()
         }
     }
+    /// `hiddenLayers` in the selected world: none in the Preview, which has
+    /// no layers to show (the sidebar leaves them out).
+    private var layersHidden: Set<UInt8> {
+        selectedWorldID.map(isPreview) == true ? [] : hiddenLayers
+    }
+
+    /// The natives of `loop`'s hidden layers but 0 draw nowhere (`hiddenLayers`).
+    private func discardLayers(_ loop: GameLoop) {
+        loop.discardedLayers = layersHidden.subtracting([0])
+    }
+
     /// Counts the loops started (a world selected, Restart): the canvas's
     /// task runs one (`runGame`), from the world's start-up state, or in the
     /// game's world the game where it was left (`Game.loop`).  The loader
@@ -341,8 +377,8 @@ final class ViewerModel {
     /// letters), as `liveFrame`.
     private(set) var loaderFrame: (image: CGImage, natives: NativeDrawing)?
     var loaderImage: CGImage? { loaderFrame?.image }
-    /// The disk in the drive (`DiskDrive`).
-    private(set) var driveDisk: DiskDrive.Disk?
+    /// The disk in the drive: its index on the drive's shelf (`DiskDrive.insertedIndex`).
+    private(set) var driveDisk: Int?
 
     /// The canvas shows the loader's screen.
     var inLoader: Bool { loaderImage != nil }
@@ -802,6 +838,10 @@ final class ViewerModel {
         guard let world = selectedWorld else { return }
         let loop: GameLoop
         let key = game(in: world.id)
+        if key == nil, world.engine == .preview {
+            loopStatus = "Play runs the Preview from its start"
+            return
+        }
         if let key, let kept = games[key]?.loop {
             // The game goes on as it was left, its rooms as last seen.
             loop = kept
@@ -811,15 +851,15 @@ final class ViewerModel {
         } else {
             guard let game = gameScreen(world) else { return }
             let drive = groups.first { $0.worlds.contains { $0.id == world.id } }.map {
-                DiskDrive(program: $0.disks, storage: storageDisk(for: $0.disks.version), inserted: DiskDrive.Disk(world.side))
+                DiskDrive(program: $0.disks, storage: storageDisk(for: $0.disks.version), others: disks, inserted: DiskDrive.Disk(world.side))
             }
             loop = game.loop(room: viewedRoom(world), drive: drive)
             if let key { games[key]?.loop = loop }
         }
         loop.apple.switchedOff = nativesOff
-        loop.discardedLayers = hiddenLayers.subtracting([0])
         self.loop = (world.id, loop)
-        driveDisk = loop.drive?.inserted
+        discardLayers(loop)
+        driveDisk = loop.drive?.insertedIndex
         showLive()
         var last: CFTimeInterval?
         for await time in DisplayFrames.stream() {
@@ -831,7 +871,7 @@ final class ViewerModel {
             let elapsed = min(max(time - (last ?? time), 0), 0.1)
             last = time
             readController(loop)
-            guard !paused, !loop.halted else {
+            guard !paused, !loop.halted, !loopStopped else {
                 clockCycle = nil
                 continue
             }
@@ -869,12 +909,17 @@ final class ViewerModel {
         keepingGame = true
         selectedWorldID = world.id
         keepingGame = false
+        discardLayers(loop)
     }
 
     /// What the game wrote on the storage disk: kept in the app's folder
     /// (`StorageDisks`) in place of the disk loaded, and its saved games read again.
     private func keepStorage(_ drive: DiskDrive?) {
-        guard let drive, let disk = drive.takeWritten() else { return }
+        guard let drive else { return }
+        for disk in drive.takeWritten() { keepStorage(disk, drive.program) }
+    }
+
+    private func keepStorage(_ disk: DiskImage, _ program: DiskSet) {
         do {
             try StorageDisks.keep(disk)
             ownCopies.insert(disk.name)
@@ -886,7 +931,7 @@ final class ViewerModel {
         } else {
             disks.append(disk)
         }
-        let group = savedGames(on: disk, drive.program)
+        let group = savedGames(on: disk, program)
         for w in group.worlds {
             gameScreens[w.id] = nil
             maps[w.id] = nil
@@ -901,22 +946,33 @@ final class ViewerModel {
         messages.removeAll { $0 == "\(disk.name): storage disk without saved games." }
     }
 
-    /// The disks the drive can take, by name (a storage disk not there yet: the one it makes).
-    var driveChoices: [(disk: DiskDrive.Disk, name: String)] {
+    /// The disks the drive can take: all open disks of the running loader's
+    /// family (v1.x or v2.0), by shelf index, each with its side and version
+    /// (a storage disk not there yet: the one the drive makes when asked).
+    var driveChoices: [(index: Int, name: String)] {
         guard let drive = loop?.loop.drive else { return [] }
-        return DiskDrive.Disk.allCases.compactMap { d in
-            let label = ["Side A", "Side B", "Storage", "Side C"][d.rawValue]
-            if let name = drive.name(of: d) { return (d, "\(label) – \(name)") }
-            return d == .storage ? (d, "\(label) – new \(DiskDrive.storageName(for: drive.program.version))") : nil
+        var choices: [(index: Int, name: String)] = drive.choices.map { i, item in
+            let label = switch item.disk {
+            case .sideA: "Side A"
+            case .sideB: "Side B"
+            case .sideC: "Side C"
+            case .storage: "Storage"
+            }
+            let version = item.disk == .storage ? "" : " v\(item.version?.rawValue ?? "?")"
+            return (i, "\(label)\(version) – \(item.name)")
         }
+        if !drive.choices.contains(where: { $0.item.disk == .storage }) {
+            choices.append((-1, "Storage – new \(DiskDrive.storageName(for: drive.program.version))"))
+        }
+        return choices
     }
 
-    /// Puts `disk` in the drive (for the loader's prompts that take any disk:
-    /// chips from a storage disk).
-    func insert(_ disk: DiskDrive.Disk) {
+    /// Puts the drive's disk `index` in the drive (-1: a new storage disk),
+    /// for the loader's prompts that take any disk: chips from a storage disk.
+    func insert(_ index: Int) {
         guard let drive = loop?.loop.drive else { return }
-        drive.insert(disk)
-        driveDisk = drive.inserted
+        if index < 0 { drive.insert(.storage) } else { drive.insert(at: index) }
+        driveDisk = drive.insertedIndex
     }
 
     /// What the speaker played since the last call, up to a little behind
@@ -1183,14 +1239,15 @@ final class ViewerModel {
         let loop = running.loop
         loop.room = viewedRoom(world)
         let speed = loop.tickCycles == 0 ? "" : String(format: " · %.1f ticks/s", Apple2Machine.clock / Double(loop.tickCycles))
-        var status = paused ? "Paused at tick \(loop.ticks)" : "Tick \(loop.ticks)" + speed
+        var status = paused ? "Paused at tick \(loop.ticks)"
+            : loopStopped ? "Stopped at tick \(loop.ticks): Play goes on" : "Tick \(loop.ticks)" + speed
         if loop.halted, let exit = loop.exit {
             status = "Tick \(loop.ticks): the world hands back to the loader, \(exit) – no program disk to boot, Restart to play again"
         } else if loop.inLoader {
             status = (paused ? "Paused · " : "") + (loop.exit.map { "The loader: \($0)" } ?? "The loader starts \(loop.loadedWorld?.name ?? "a world")")
         }
         if loopStatus != status { loopStatus = status }
-        if driveDisk != loop.drive?.inserted { driveDisk = loop.drive?.inserted }
+        if driveDisk != loop.drive?.insertedIndex { driveDisk = loop.drive?.insertedIndex }
         if loop.inLoader {
             // The loader's screen (and a world's start-up) in place of the room, with its layers.
             if liveFrame != nil { liveFrame = nil }
@@ -1250,6 +1307,7 @@ final class ViewerModel {
     /// the sprites' layer.
     /// The layers in `hiddenLayers` left out.
     private func images(_ frame: PageFrame) -> (CGImage, NativeDrawing)? {
+        let hiddenLayers = layersHidden
         let screen = PageLayers.screen(frame.screen, hiding: hiddenLayers)
         let images = Screen.images(screen, groups: PageLayers.shown, style: mode)
         guard let page = images[0]?.image else { return nil }
@@ -1383,14 +1441,14 @@ enum StorageDisks {
 /// the current room's contents or the world's.
 enum DetailPane: String, CaseIterable, Identifiable {
     case roomObjects, carried, otherSprites, roomWires, roomTexts
-    case rooms, wallTypes, sprites, objects, robots, wires, sounds, texts
+    case rooms, wallTypes, sprites, objects, robots, chips, wires, sounds, texts
 
     var id: String { rawValue }
 
     /// The current room's, in the sidebar's Current Room section.
     static let room: [DetailPane] = [.roomObjects, .carried, .otherSprites, .roomWires, .roomTexts]
     /// The world's, in the sidebar's World section.
-    static let world: [DetailPane] = [.rooms, .wallTypes, .sprites, .objects, .robots, .wires, .sounds, .texts]
+    static let world: [DetailPane] = [.rooms, .wallTypes, .sprites, .objects, .robots, .chips, .wires, .sounds, .texts]
 
     var title: String {
         switch self {
@@ -1404,6 +1462,7 @@ enum DetailPane: String, CaseIterable, Identifiable {
         case .sprites: "Sprites"
         case .objects: "Objects"
         case .robots: "Robots"
+        case .chips: "Chips"
         case .sounds: "Sounds"
         }
     }

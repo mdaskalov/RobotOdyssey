@@ -408,11 +408,77 @@ Chips on the disks (the loaders' set‑up):
   whose output feeds its own input and pin 1 (a clock); chip 2 ($D800) is
   Level 1's chip 1.
 
-The disassembler's notes on evaluation (PC version: parts run in program
-order, outputs to the current chip's pins or nodes propagate at once, others
-are queued until just before the nodes; flip‑flops in chips don't toggle with
-both inputs high; one extra tick of delay across a nested chip's pins) are
-still to be checked against $F56B.
+v2.0 keeps the same chips: Level 1's two (levels 2‑5 keep them), Chip
+Design's NOT clock in chip 0 and Level 1's chip 1 as its chip 2; the
+Innovation Lab starts with all 8 empty (its chip table zero).
+
+### How the engine runs them (v2.0)
+
+Read in v2.0's levels (`Levels20Symbols`); the lab runs the same code moved
+to $1BA1‑$1F68 (`Lab20Symbols`). The kit's engine and the Preview's have no
+chips.
+
+* **CHIPS_EVAL** ($F56B; the lab's $1F12) switches bank 1 in and runs chip
+  7 down to 0 (CHIP_INDEX): CHIP_PART = CHIP_BASE = its page from
+  **CHIP_PAGES** ($F000: $D0, $D4 … $EC), CHIP_PART + 8 past the pins, then
+  CHIP_RUN; bank 2 again, then the sensors.
+* **CHIP_RUN** ($F208) dispatches on the opcode at CHIP_PART. A gate reads
+  its input bytes (NOT: `in EOR 1`; AND, OR, XOR of the two bytes) into
+  CHIP_VALUE and writes it to its output list. A flip‑flop reads its two
+  inputs and **clears them to 0**; with exactly one of them on and its
+  state not already that way it swaps its two state bytes (both on: no
+  change); then half 0's state goes to output list 0, half 1's to list 1.
+* **CHIP_OUTPUTS** ($F2D9): each offset (from CHIP_BASE) at or after
+  CHIP_PART – a part still to run this tick – is written at once; one
+  before it (an earlier part, the chip's own pins) is pushed on the stack
+  with the value (CHIP_QUEUED counts them). The comparison is of the high
+  bytes, then of the low bytes alone, so a target in a later page with a
+  lower low byte is queued too.
+* **CHIP_NODES** (opcode 7, $F36A) copies each list's first byte to the
+  others at once. The empty list ends the chip: **CHIP_FLUSH** ($F3EB)
+  writes the queued outputs (last queued first), then CHIP_RUN goes on in
+  the chip it is nested in (CHIP_NEST_HIGH/LOW $BF49/$BF71, CHIP_NEST_DEPTH
+  $F04A; the lab's $F04A/$F072, $F049).
+* **CHIP_NESTED** (opcode 6, $F415) flushes the queue, pushes the nested
+  chip and runs it from its start + 8 with CHIP_BASE its start.
+
+So, unlike the PC notes in `ro_chip_disasm.py`: outputs to the chip's own
+pins are queued (they arrive at the chip's end, after its nodes), the queue
+is written after the nodes, not before them, and a nested chip starts with
+the queue written.
+
+### The burner (Innovation Lab, v2.0)
+
+The lab world's own code (not Chip Design's) burns the prototype into the
+chip in the burner's socket (BURNER_CHIP $1F74, its object $E7‑$EE). Its
+main loop calls $9345 each tick; a burn flashes the chip 7 times
+(BURN_FLASHES $F048, colours from $70DC, $908D), then compiles:
+
+| Address | Step |
+|---|---|
+| $90CC | the prototype's parts in order (lists at $76B0, $7A80, $77C4) |
+| $89B0 | the nested chips' offsets (to $7A88/$7A90), from each chip's length at $7A98/$7AA0 (low/high, one per chip) |
+| $8AA3 | the parts: gates and flip‑flops ($8B4B, $8BA0), nested chips (opcode 6 and their programs copied, $8B28) |
+| $8E20 | opcode 7 and the node lists |
+| $906D | the 8 pin bytes |
+
+A program longer than $3DF bytes fails (error $0B in $7AEE, $0A87 leaves
+the empty chip EMPTY_CHIP $1F69: 8 pins, `07 FF FF`, length 11, its chip
+table entry zero). These world‑code routines are named here only: the
+lab world has no symbol map of its own yet.
+
+### In the viewer
+
+The details' **Chips** (World) lists the 8 chips as the game has them now
+(`ChipSlot`, by `ChipSymbols`: v2.0 only so far): pins by direction and
+value, parts, where each chip's object is. A chip chosen there shows over
+the room (`ChipView`, the loop runs on; numbered 1‑8 there, chip *n* above
+is chip *n*+1): its **schematic** – all 8 pins where the chip has them
+(1‑4 down the left, 8‑5 down the right, nested chips' too), the parts in
+columns by the longest path from the inputs with feedback routed below,
+nested chips as boxes that open with a click (back with < or ⌘[), parts
+and pins dragged to untangle it – and its **listing** as `ro_chip_disasm.py` prints it,
+every byte with its value, refreshed each tick.
 
 ## Timing
 

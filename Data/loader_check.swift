@@ -81,7 +81,7 @@ final class Session {
     let phase: DrawPhase
 
     init(_ world: World, disks: DiskSet, storage: DiskImage?) throws {
-        guard let phase = DrawPhase(in: world.mem) else { throw GameScreen.Failure.noMainLoop }
+        guard let phase = DrawPhase(in: world.mem, symbols: world.symbols) else { throw GameScreen.Failure.noMainLoop }
         self.phase = phase
         machine = Machine(memory: world.mem, bank1: world.bank1, variant: world.codeCheck?.variant)
         machine.stirRandom()

@@ -51,7 +51,8 @@ struct Sidebar: View {
                 Button("Close All Disks", role: .destructive) { model.closeAll() }
             }
             if let world = model.selectedWorld {
-                Section("Layers") { layers }
+                // The Preview has no natives: nothing on its layers (`Native.all`).
+                if world.engine != .preview { Section("Layers") { layers } }
                 Section("Native routines") { natives(world) }
             }
         }
@@ -137,8 +138,10 @@ struct Sidebar: View {
                           + "A or X button 0, B or Y button 1. The further the stick is pushed, the faster the player moves")
             }
             if !model.driveChoices.isEmpty {
-                Picker("Drive", selection: Binding { model.driveDisk } set: { if let d = $0 { model.insert(d) } }) {
-                    ForEach(model.driveChoices, id: \.disk) { Text($0.name).tag(Optional($0.disk)) }
+                Picker("Drive", selection: Binding<Int?> { model.driveDisk } set: { if let d = $0 { model.insert(d) } }) {
+                    ForEach(model.driveChoices, id: \.index) { (choice: (index: Int, name: String)) in
+                        Text(choice.name).tag(Int?.some(choice.index))
+                    }
                 }
                 .help("The disk in the Apple's drive. Where the loader waits for a disk it takes the one asked for; "
                       + "insert another for a prompt that takes any (chips from a storage disk)")

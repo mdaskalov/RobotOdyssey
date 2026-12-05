@@ -39,6 +39,7 @@ struct SymbolTool {
             ("RobotOdyssey_v2.0.sym", "game symbols, the Robotropolis levels v2.0", Variant(engine: .levels, version: .v2_0), false),
             ("RobotOdysseyKit_v2.0.sym", "game symbols, the training worlds v2.0", Variant(engine: .kit, version: .v2_0), false),
             ("RobotOdysseyLab_v2.0.sym", "game symbols, the Innovation Lab and Chip Design v2.0", Variant(engine: .lab, version: .v2_0), false),
+            ("RobotOdysseyPreview_v2.0.sym", "game symbols, Robotropolis Preview v2.0", Variant(engine: .preview, version: .v2_0), false),
         ]
         for (name, title, variant, withLevel1) in files {
             var file = SymbolFile(comments: comments(title))

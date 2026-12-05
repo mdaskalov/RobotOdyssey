@@ -512,7 +512,7 @@ nonisolated final class GameLoop {
         let variant = world.flatMap { w in drive.program.version.map { Variant(engine: w.engine, version: $0) } }
         machine.load(variant: variant)
         machine.stirRandom()
-        nextWorld = DrawPhase(in: mem).map { ($0, variant.map { CodeCheck(mem, $0).natives } ?? []) }
+        nextWorld = DrawPhase(in: mem, symbols: variant?.symbols).map { ($0, variant.map { CodeCheck(mem, $0).natives } ?? []) }
         exitJump = GameLoop.exitJump(in: mem)
         exit = nil
         loadedWorld = world

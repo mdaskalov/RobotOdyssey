@@ -44,7 +44,7 @@ nonisolated struct WorldBuilder20 {
                 let variant = Variant(engine: def.engine, version: .v2_0)
                 worlds.append(World(id: idPrefix + def.id, name: def.name, kind: def.kind, side: def.side, mem: mem,
                                     bank1: machine.bank1, engine: def.engine, version: .v2_0,
-                                    codeCheck: Catalog20.ownEngine.contains(def.id) ? nil : CodeCheck(mem, variant)))
+                                    codeCheck: CodeCheck(mem, variant)))
             } catch {
                 errors.append("\(def.name): \(error.localizedDescription)")
             }

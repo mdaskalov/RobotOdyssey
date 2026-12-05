@@ -7,7 +7,7 @@ import Foundation
 /// elsewhere (what a name stands for is told there).
 /// With `GameSymbols`, its parent, all a world of this engine has
 /// (RobotOdysseyKit.sym).  Docs/Symbols.md.
-nonisolated final class KitSymbols: GameSymbols, EngineSymbols, @unchecked Sendable {
+nonisolated final class KitSymbols: GameSymbols, ToolSymbols, @unchecked Sendable {
     let build = EngineBuild.kit
     let version: Version
 

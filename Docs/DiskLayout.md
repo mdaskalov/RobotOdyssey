@@ -431,3 +431,48 @@ table; in the lab 2 bytes and 300 of the lab's own, $7A98 and $8045 +
 $12B × chip).
 
 In the app: Loader.md, *Version 2.0*.
+
+### Robotropolis Preview
+
+WORLD_INDEX 6, side B, script $45D5: engine main, the world's code
+$0803-$13B0 (block 113), robot state and tables $14C0-$1FB5 (119), the
+world $6000-$7FF7 (125) with more of it at $7F80-$8797 (141), the message
+windows' bytecode $8880-$8CBF (146), the demo scripts $9000-$9394 (149),
+and the engine's own pieces $D000-$DF64 (151), $E000-$E0CD (159) and
+$E470-$F03F (160). No $B8E0/$B900 piece, no $F000 piece of the kit's.
+
+**Engine.** The kit's of v2.0 cut down: its robots (state at $1AEB, tables
+and sprites at the kit's places in $14C0), their circuits, the wires
+(WIRE_TO… at $14C0-$18C0, drawn at $DEE2), GRAB_BUTTON ($DAFA), the robot
+drawing (DRAW_ROBOTS $D2B1, DRAW_ROBOT_INTERIOR $D785). Its $D000 piece
+is put together from parts of the kit's $B900, $D000 and $F000 pieces,
+each at a shift of its own; `Data/ro_port20.py … preview` finds the kit's
+code where it moved (`Preview20Symbols`). Nothing of the player's tools:
+no soldering pen or pins, no carrying of wired objects, no
+PLAYER_IN_ROBOT (`ToolSymbols`). DRAW_ROBOTS draws five: the kit's three
+and two of the Preview's own (objects $EC and $F9, their state at
+$8287-$82A0 in the world).
+
+**Main loop.** The world's tick ($0860) is a subroutine: WORLD_START sets
+up, then PLAY_DEMO ($E005, A = 0, Y:X = DEMO_SCRIPTS $9000) calls it until
+the script ends, and WORLD_START goes back to the menu (TO_MENU $09CE:
+MENU_MODE 1, `JMP (RESET_VECTOR)`; WORLD_SOUND at $0806 jumps there too).
+The tick's draw phase is `LDA OBJ_ROOM / STA CURRENT_ROOM / JSR
+DRAW_ROOM_TILES` … `JSR FLIP_PAGE`, then PLAY_SOUNDS and RTS. The tick
+reads no device: while DEMO_DRIVES ($1096) isn't 0, DEMO_INPUT ($E035)
+takes the script's next entry (LAST_KEY, BUTTON_A/B, MOVE_DX/DY) and
+goes on in READ_INPUT at MOVE_PLAYER ($A919); while it is 0 the world's
+own code moves things, and sets it to $FF when done. An entry: $77 ends
+the script; low nibble 7 with a high nibble, buttons (bit 7 A, bit 6 B),
+the next entry read in the same tick; $07 a key, the next byte; any other
+byte a joystick move (STICK_MOVE_Y by its high nibble, STICK_MOVE_X by
+its low).
+
+**Texts.** The rooms' texts are DRAW_ROOM_TEXTS/DRAW_TEXT of engine main,
+as in every world. The narration comes in message windows: the script
+types P (DEMO_KEYS $0995: P the next message, Q the menu), NEXT_MESSAGE
+($8880) jumps to the next message's bytecode, which `JSR $E470`
+(RUN_SCRIPT) runs: inline bytecode after the JSR, 25 opcodes by tables at
+$E5F6/$E60F, drawing the window, its text in a font of its own and
+waiting for a key ($C000) to page on. From side B: the whole demo is 882
+ticks and five windows, then the menu.

@@ -7,7 +7,7 @@ import Foundation
 /// the fourth robot, the player's walk.  Sorted by address.
 /// With `GameSymbols`, its parent, all a world of this engine has
 /// (RobotOdyssey.sym, RobotOdyssey_v1.0.sym).  Docs/Symbols.md.
-nonisolated final class LevelsSymbols: GameSymbols, EngineSymbols, @unchecked Sendable {
+nonisolated final class LevelsSymbols: GameSymbols, ToolSymbols, @unchecked Sendable {
     let build = EngineBuild.levels
     let version: Version
 

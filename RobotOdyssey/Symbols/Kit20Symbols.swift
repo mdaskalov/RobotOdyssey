@@ -9,8 +9,9 @@ import Foundation
 /// (RobotOdysseyKit.sym).  Docs/Symbols.md.
 /// Version 2.0's (side C: the training worlds but Chip Design): the v1.1 class's names, each address
 /// carried over by `Data/ro_port20.py` (v1.1's engine code aligned with
-/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit.
-nonisolated final class Kit20Symbols: GameSymbols, EngineSymbols, @unchecked Sendable {
+/// v2.0's), the code fingerprints v2.0's.  Regenerate rather than edit,
+/// but for the part from `// MARK: v2.0's own` on, which it keeps.
+nonisolated final class Kit20Symbols: GameSymbols, ToolSymbols, @unchecked Sendable {
     let build = EngineBuild.kit
     let version = Version.v2_0
 

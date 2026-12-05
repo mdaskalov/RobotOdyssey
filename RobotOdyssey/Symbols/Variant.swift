@@ -9,11 +9,13 @@ import Foundation
 nonisolated enum EngineBuild: Int, CaseIterable {
     /// The Robotropolis levels 1-5 (side A).
     case levels
-    /// Robot Anatomy and Toolkit (side B; v2.0: the training worlds of side
-    /// C, and Robotropolis Preview, whose own engine is like it).
+    /// Robot Anatomy and Toolkit (side B; v2.0: the training worlds of side C).
     case kit
     /// The Innovation Lab and its tutorial (side B; v2.0: the Lab and Chip Design).
     case lab
+    /// Robotropolis Preview (v2.0 only, side B): the kit's cut down, run by
+    /// a demo engine of its own (`Preview20Symbols`).
+    case preview
 }
 
 /// The program disks' version, as the loader's file table tells
@@ -33,13 +35,17 @@ nonisolated struct Variant: Hashable, CustomStringConvertible {
     let engine: EngineBuild
     let version: Version
 
+    /// Every engine in every version it comes in: the Preview's in 2.0 only.
     static var all: [Variant] {
-        EngineBuild.allCases.flatMap { e in Version.allCases.map { Variant(engine: e, version: $0) } }
+        EngineBuild.allCases.flatMap { e in
+            Version.allCases.filter { e != .preview || $0 == .v2_0 }.map { Variant(engine: e, version: $0) }
+        }
     }
 
     /// The symbols of a world of this engine and version: `GameSymbols` with
     /// the engine's own (`LevelsSymbols`, `KitSymbols`, `LabSymbols`; v2.0's
-    /// `Levels20Symbols`, `Kit20Symbols`, `Lab20Symbols`).
+    /// `Levels20Symbols`, `Kit20Symbols`, `Lab20Symbols`, `Preview20Symbols`;
+    /// the Preview's in 1.x too, where it doesn't come).
     var symbols: any EngineSymbols {
         Variant.maps[engine.rawValue * Version.allCases.count + version.index]
     }
@@ -48,6 +54,7 @@ nonisolated struct Variant: Hashable, CustomStringConvertible {
     private static let maps: [any EngineSymbols] = EngineBuild.allCases.flatMap { engine in
         Version.allCases.map { version -> any EngineSymbols in
             switch (engine, version) {
+            case (.preview, _): preview
             case (.levels, .v2_0): Levels20Symbols()
             case (.kit, .v2_0): Kit20Symbols()
             case (.lab, .v2_0): Lab20Symbols()
@@ -57,6 +64,7 @@ nonisolated struct Variant: Hashable, CustomStringConvertible {
             }
         }
     }
+    private static let preview = Preview20Symbols()
 
     var description: String { "\(engine) v\(version.rawValue)" }
 }

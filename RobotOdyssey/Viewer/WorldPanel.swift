@@ -52,6 +52,7 @@ struct WorldPanel: View {
         case .sprites: SpritesSection(model: model, world: world)
         case .objects: ObjectsSection(model: model, world: world)
         case .robots: RobotsSection(model: model, world: world)
+        case .chips: ChipsSection(model: model, world: world)
         case .wires: WiresSection(model: model, world: world)
         case .sounds: SoundsSection(model: model, world: world)
         case .texts: TextsSection(model: model, world: world)
@@ -96,6 +97,10 @@ struct WorldPanel: View {
             return "\(objects) in rooms · \(World.objectCount - objects) nowhere"
         case .robots:
             return "\(live.robots.count { live.object(Int($0.body)).room != World.nowhere }) in rooms"
+        case .chips:
+            guard let chips = ChipSlot.all(in: live) else { return ChipsSection.unmapped(world) }
+            let wired = chips.count { $0.program.map { !$0.isEmpty } ?? false }
+            return "\(wired) wired · \(chips.count { $0.isEmpty }) empty" + (chips.contains { $0.error != nil } ? " · unreadable" : "")
         case .wires:
             let wires = placedObjects(live).compactMap { live.wire($0.id) }
             return "\(wires.count) · \(wires.count { $0.hot }) hot"
@@ -111,6 +116,7 @@ struct WorldPanel: View {
         switch pane {
         case .carried: "HELD_OBJECT and the objects that follow it or the player (OBJ_LINK); those in another room with its number"
         case .otherSprites: "Robots and the world's own code: while shown, the room is drawn once more each tick to record them"
+        case .chips: "The 8 chips' programs as the game runs them; choose one to see inside it in place of the room"
         default: nil
         }
     }
@@ -746,6 +752,86 @@ private struct RobotsSection: View {
             }
             .padding(.horizontal)
         }
+    }
+}
+
+// MARK: chips
+
+/// The world's 8 chips (`ChipSlot`) as the game has them now: each with
+/// its pins as on the chip (1-4 left, 8-5 right, lit while on), its program's
+/// parts and where its object is.  Click one to see inside it in place of
+/// the room (`ChipView`), again to go back to the room.
+private struct ChipsSection: View {
+    var model: ViewerModel
+    let world: World
+
+    var body: some View {
+        let live = model.contents(world).world
+        DetailSection(.chips, model: model, world: world) {
+            if let chips = ChipSlot.all(in: live) {
+                LazyVGrid(columns: cells(230), alignment: .leading, spacing: 4) {
+                    ForEach(chips) { chip in
+                        ChipCell(chip: chip, object: live.object(chip.object))
+                            .selected(model.selectedChip == chip.id)
+                            .onTapGesture { model.selectedChip = model.selectedChip == chip.id ? nil : chip.id }
+                            .help(help(chip))
+                    }
+                }
+                .padding(.horizontal)
+            } else {
+                Text(Self.unmapped(world).capitalized(with: nil))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            }
+        }
+    }
+
+    /// Why a world shows no chips.
+    static func unmapped(_ world: World) -> String {
+        switch world.engine {
+        case .kit, .preview: "none in this engine"
+        default: "mapped in v2.0 only so far"
+        }
+    }
+
+    private func help(_ chip: ChipSlot) -> String {
+        var s = "Chip \(chip.number): its program at " + String(format: "$%04X", chip.address)
+            + (chip.address < 0xE000 ? " (language card bank 1)" : "")
+        if let p = chip.program { s += ", \(p.length) bytes" }
+        if let e = chip.error { s += "; unreadable: \(e)" }
+        let pins = chip.directionText
+        if !pins.isEmpty { s += "\nPins " + pins }
+        return s + "\nClick to see inside it in place of the room"
+    }
+}
+
+/// A chip: its pins as a DIP package, its number and address, its parts,
+/// where its object is.
+private struct ChipCell: View {
+    let chip: ChipSlot
+    let object: GameObject
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ChipPackage(chip: chip).frame(width: 34, height: 46)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Chip \(chip.number)  " + String(format: "$%04X", chip.address)).font(.caption.monospaced())
+                Text(parts).font(.caption2.monospaced()).foregroundStyle(chip.isEmpty ? .tertiary : .secondary)
+                Text(object.room == World.nowhere ? "object \(hex(object.id)) nowhere"
+                     : "object \(hex(object.id)) in room \(hex(object.room))")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var parts: String {
+        if let e = chip.error { return "unreadable: \(e)" }
+        guard let p = chip.program, !p.isEmpty else { return "empty" }
+        return p.census.map { $0.count == 1 ? $0.kind.rawValue : "\($0.count) \($0.kind.rawValue)" }.joined(separator: " · ")
+            + " · \(p.length) bytes"
     }
 }
 

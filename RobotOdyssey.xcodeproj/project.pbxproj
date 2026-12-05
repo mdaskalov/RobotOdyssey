@@ -25,6 +25,7 @@
 				ContentView.swift,
 				GameCommands.swift,
 				RobotOdyssey.swift,
+				Viewer/ChipView.swift,
 				Viewer/CurrentRoomPanel.swift,
 				Viewer/WorldMapView.swift,
 				Viewer/WorldPanel.swift,
@@ -39,6 +40,7 @@
 				ContentView.swift,
 				GameCommands.swift,
 				RobotOdyssey.swift,
+				Viewer/ChipView.swift,
 				Viewer/CurrentRoomPanel.swift,
 				Viewer/WorldMapView.swift,
 				Viewer/WorldPanel.swift,
@@ -622,7 +624,7 @@
 			repositoryURL = "https://github.com/mdaskalov/Apple2Kit.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.11.1;
+				minimumVersion = 1.13.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

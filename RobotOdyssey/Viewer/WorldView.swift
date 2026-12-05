@@ -64,6 +64,12 @@ struct WorldView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .frame(height: room)
+                    // A chip chosen in the details shows over the room; the room's loop runs on.
+                    .overlay {
+                        if let chip = model.shownChip {
+                            ChipView(model: model, world: world, chip: chip)
+                        }
+                    }
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { model.canvasSpace = $0 }
                 if model.showDetails {
                     VStack(spacing: 0) {

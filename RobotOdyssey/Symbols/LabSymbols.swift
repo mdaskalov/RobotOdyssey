@@ -7,7 +7,7 @@ import Foundation
 /// levels' order, name by name what `LevelsSymbols` has elsewhere.
 /// With `GameSymbols`, its parent, all a world of this engine has
 /// (RobotOdysseyLab.sym).  Docs/Symbols.md.
-nonisolated final class LabSymbols: GameSymbols, EngineSymbols, @unchecked Sendable {
+nonisolated final class LabSymbols: GameSymbols, ToolSymbols, @unchecked Sendable {
     let build = EngineBuild.lab
     let version: Version
 

@@ -97,6 +97,7 @@ nonisolated enum GameCatalog {
         case .levels: engineLevels
         case .kit: engineKit
         case .lab: engineLab
+        case .preview: []           // v2.0 only (`Catalog20`)
         }
     }
 
@@ -233,7 +234,7 @@ nonisolated enum Catalog20 {
         (level("level4", "Level 4 – Master Computer Center", block: 226, length: 0x108B, base: "level3"), 3),
         (level("level5", "Level 5 – Skyways", block: 248, length: 0x1253, base: "level4"), 4),
         (world("lab", "Innovation Lab", .b, .lab, .lab, block: 225, length: 0x02FB), 5),
-        (world("preview", "Robotropolis Preview", .b, .tutorial, .kit, block: 113, length: 0x0BAE), 6),
+        (world("preview", "Robotropolis Preview", .b, .tutorial, .preview, block: 113, length: 0x0BAE), 6),
         (world("anatomy", "Robot Anatomy", .c, .tutorial, .kit, block: 32, length: 0x0C9E), 7),
         (world("wiring", "Robot Wiring", .c, .tutorial, .kit, block: 32, length: 0x0C9E), 8),
         (world("sensors", "Sensors", .c, .tutorial, .kit, block: 32, length: 0x0C9E), 9),
@@ -244,11 +245,6 @@ nonisolated enum Catalog20 {
     ]
 
     static func world(_ id: String) -> (def: WorldDefinition, index: Int)? { worlds.first { $0.def.id == id } }
-
-    /// Worlds with an engine of their own that no map has yet (the Preview's
-    /// is like the kit's, but its own build): their code runs as it is, no
-    /// natives, no code check.
-    static let ownEngine: Set<String> = ["preview"]
 
     private static func level(_ id: String, _ name: String, block: Int, length: Int, base: String? = nil) -> WorldDefinition {
         var def = world(id, name, .a, .level, .levels, block: block, length: length)

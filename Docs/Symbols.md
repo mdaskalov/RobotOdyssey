@@ -63,10 +63,13 @@ its map – the engine's class, made for the version.
   state and the drawing's variables, tables and sprites, which the levels
   keep in the world image and the kit and the lab in the world's code. Each
   file is in the levels' order, so the three read side by side.
-* `EngineSymbols` – a protocol with the 84 names all three engines have,
-  each at places of its own (`robotX` is $8EBF in the levels, $1BCF in the
-  kit, $1390 in the lab). Code that runs in every engine is written for
-  it; the compiler checks that each engine's class has them all.
+* `EngineSymbols` – a protocol with the 69 names every engine has, each at
+  places of its own (`robotX` is $8EBF in the levels, $1BCF in the kit,
+  $1390 in the lab): the robots, their circuits and drawing, the wires.
+  Code that runs in every engine is written for it; the compiler checks
+  that each engine's class has them all. `ToolSymbols` adds the 15 of the
+  player's tools (the soldering pen and the pins, carrying, PLAYER_IN_ROBOT)
+  that the three engines of the game have and the Preview's hasn't.
 * `LoaderSymbols` – the loader (RobotOdysseyLoader.sym): boot stage 2, the
   loader's requests, saving and restoring, its prompts and the addresses of
   the app's loader natives (Loader.md); and how its file table tells the
@@ -78,7 +81,21 @@ its map – the engine's class, made for the version.
   symbol's new address from the operands that referred to it (or its own
   byte). Engine main is v1.1's byte for byte; the levels' world variables
   are 4 bytes lower. Generated, with v2.0's code fingerprints: regenerate
-  rather than edit (`ro_port20.py … levels --swift > Levels20Symbols.swift`).
+  rather than edit (`ro_port20.py … levels --swift > Levels20Symbols.swift`),
+  but for the hand-written end from `// MARK: v2.0's own`, which
+  regenerating keeps: what has been looked at in v2.0 first (the chips: the
+  levels' and the lab's interpreter, its stack, the page table `CHIP_PAGES`,
+  the lab's burner variables). With it the two are `ChipSymbols`, which the
+  chip view needs (Engine.md, *Chips*).
+* `Preview20Symbols` – Robotropolis Preview's engine (v2.0, side B;
+  RobotOdysseyPreview_v2.0.sym): `Kit20Symbols`' names carried over by
+  `ro_port20.py … preview`, which finds the kit's code where the Preview's
+  pieces moved it (instructions compared with their addresses left out,
+  the longest runs first, then the operands vote); the tools' names it
+  leaves out, so the class is an `EngineSymbols` only. Generated, but for
+  its hand-written end (`// MARK: the Preview's own`: the world's tick, the
+  demo engine, the message windows), which regenerating keeps
+  (DiskLayout.md, *Robotropolis Preview*).
 * `Loader20Symbols` – v2.0's boot, block loader and menu (Loader.md,
   *Version 2.0*; RobotOdysseyLoader_v2.0.sym).
 * `Level1Symbols` – Level 1's own code, for the debugger (`L1_` names).
@@ -206,8 +223,8 @@ those on layer 3 marked.
 
 1. Name its variables, tables and entry: in GameSymbols if every world has
    them at the same place (engine main), else in each engine's class under
-   the same name, and in `EngineSymbols` if code for all three is to use
-   them.
+   the same name, and in `EngineSymbols` if code for every engine is to use
+   them (`ToolSymbols` if the Preview hasn't it).
 2. Give the routine its code: the ranges from its entry up to the next
    routine, without the variables between, with `md5: ""`:
    `Routine(0x9C53, code: 0x9C53 ..< 0x9C88, md5: "")`, in each engine's

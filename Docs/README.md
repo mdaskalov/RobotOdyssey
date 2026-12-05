@@ -196,7 +196,9 @@ faithful Swift version.
 **Chip view (viewer, planned)** – a *Chips* section below the rooms. The
 chips are netlists without coordinates (the lab's placement is lost when a
 chip is burned), so it comes in two stages:
-- [ ] stage 1 – no layout needed: a Swift parser for the chip bytecode
+- [x] stage 1 (v2.0) – the details' *Chips* and `ChipView` over the room
+      (Engine.md, *Chips*, *In the viewer*); v1.x needs `ChipSymbols` in
+      its maps. Was planned as: a Swift parser for the chip bytecode
       (`Data/ro_chip_disasm.py` as reference, checked against
       `Data/Extracted/v1.1/chips.txt`); the 8 chip slots as 8‑pin boxes
       (directions from $F008, live pin values, empty slots greyed); the
@@ -204,7 +206,9 @@ chip is burned), so it comes in two stages:
       and output with its live value, nested chips foldable. Inputs are bytes
       inside the program, so in *Game* mode re‑reading $D000‑$EFFF (bank 1)
       each tick animates it. Doubles as the reference view for porting $F56B.
-- [ ] stage 2 – after $F56B is understood: a schematic with automatic layout
+- [x] stage 2, first version – a schematic with automatic layout (no
+      timing shown yet). Was planned as: after $F56B is understood, a
+      schematic with automatic layout
       (layers left to right from the input pins, feedback cut at the
       flip‑flops, fewer crossings, nested chips as boxes), showing the timing
       too (the extra tick across a nested chip's pins)
@@ -217,7 +221,10 @@ chip is burned), so it comes in two stages:
       the $7780 table and the chip pin lines ($8A82) – known so far: 8 chip
       programs at $D000 + $400n, run up to opcode 7 by $F56B; their bytecode
       (PC CHP format) and the pin direction table $F008 are decoded
-      (Engine.md "Chips", `Data/ro_chips.py`)
+      (Engine.md "Chips", `Data/ro_chips.py`); v2.0's interpreter read
+      and mapped, the lab's burner found (not yet mapped)
+- [ ] the burner in reverse: a wired chip in the socket with a blank
+      prototype rebuilds the prototype from the chip's program
 - [x] input: keyboard, joystick, buttons, movement keys (Engine.md "Input")
 - [x] object motion: moving across rooms, walls, screen edges
 - [ ] player: grabbing, entering robots, remote control/solder pen
@@ -225,13 +232,17 @@ chip is burned), so it comes in two stages:
 - [x] v2.0 disks (other loader and engine layout): its loader runs with
       natives of its own (Loader.md, *Version 2.0*), its worlds built by
       running the loader's scripts (`WorldBuilder20`), its engines' symbols
-      carried over from v1.1 (`Data/ro_port20.py`); 13 of its 14 worlds run,
-      natives included; its storage disk (`save-2.0.dsk`): saving, *C*,
+      carried over from v1.1 (`Data/ro_port20.py`); all 14 worlds run,
+      natives included; Robotropolis Preview with its own engine's map
+      (`Preview20Symbols`, the kit's code found where it moved) and its
+      tick, which its demo engine calls, as the main loop (DiskLayout.md,
+      *Robotropolis Preview*), without natives (its windows draw over the
+      sprites on the page) and shown as it starts but in Play, where its
+      demo runs from its start each time the world is chosen; its storage disk (`save-2.0.dsk`): saving, *C*,
       restoring from the menu, its saved games in the sidebar
       (`WorldBuilder20.savedGames`, the loader's restore); the loader's
-      texts on the texts' layer. Not yet: Robotropolis Preview (no main
-      loop: a demo engine of its own); chips on a v2.0 storage disk run
-      through the loader's own code but aren't checked
+      texts on the texts' layer. Not yet: chips on a v2.0 storage disk run through the loader's
+      own code but aren't checked
 
 **Phase 3 – port the game logic**
 - [x] `Machine`: original code on `CPU6502` with language card banks, soft
