@@ -33,6 +33,10 @@ nonisolated final class Machine {
 
     /// The hooks `install` put in: the natives' and the sound observers'.
     private var installed: [HookID] = []
+    /// The Chips pane's Wipe asked: the chip (`ChipSlot.id`: 0-7, or
+    /// `ChipSlot.prototypeID`) the Innovation Lab's burner's next tick
+    /// wipes (`ReverseBurn`), then nil.  A copy doesn't have it.
+    var wipeChip: Int?
     /// The hooks of `hook`, one an address.
     private var hookIDs: [UInt16: HookID] = [:]
     /// While the layers are kept: the observers of where a page's drawing
@@ -142,7 +146,9 @@ nonisolated final class Machine {
     /// layers are kept, puts a text on them, its code's pixels on the
     /// hidden texts' layer, or
     /// draws its code on the sprites' layer (`Native.Drawing`), on the page
-    /// the engine draws on; and observers of
+    /// the engine draws on; in v2.0's lab worlds BURN_BUTTON (reverse
+    /// burning) and BURN_FLASH (`ReverseBurn`), with the end of the prototype's flashes and
+    /// its wipe on the burner's tick; and observers of
     /// the sounds the game plays (`takeSounds`).  Returns them with their
     /// entry points.
     @discardableResult
@@ -163,6 +169,8 @@ nonisolated final class Machine {
                 }
             })
         }
+        // The Innovation Lab's burner builds a chip's circuit in an empty prototype.
+        if variant == ReverseBurn.variant { installed += ReverseBurn.install(on: apple) }
         // A sound: its kind by its generator (PLAY_SOUNDS has rotated the
         // slot's flags by then; the wrapping noise, which no world plays,
         // counts as noise), the rest from the queue's slot (SOUND_QUEUE).

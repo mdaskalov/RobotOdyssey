@@ -177,6 +177,13 @@ nonisolated final class GameLoop {
         set { machine.discardedLayers = newValue }
     }
 
+    /// In the Innovation Lab: the chip (`ChipSlot.id`, the prototype's
+    /// too) wiped at the burner's next tick (`Machine.wipeChip`); nil once done.
+    var wipeChip: Int? {
+        get { machine.wipeChip }
+        set { machine.wipeChip = newValue }
+    }
+
     /// Main RAM as the CPU sees it, and language card bank 1.
     var memory: [UInt8] { machine.apple.cpu.mem }
     var bank1: [UInt8] { machine.bank1 }

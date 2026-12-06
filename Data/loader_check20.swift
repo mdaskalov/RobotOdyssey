@@ -265,7 +265,7 @@ struct LoaderCheck20 {
             fail("not back in Level 1 (PC \(hex(Int(session.machine.apple.cpu.pc))))")
             return nil
         }
-        guard let disk = session.drive.takeWritten() else {
+        guard let disk = session.drive.takeWritten().first else {
             fail("nothing written")
             return nil
         }
@@ -360,7 +360,7 @@ struct LoaderCheck20 {
         guard ok else {
             return fail("not back in Level 1 (PC \(hex(Int(session.machine.apple.cpu.pc))))")
         }
-        guard let disk = session.drive.takeWritten() else { return fail("nothing written") }
+        guard let disk = session.drive.takeWritten().first else { return fail("nothing written") }
         let games = WorldBuilder(disks: set).savedGames(on: disk)
         print("  saved:", games.map(\.name), "on", disk.name)
         if games.map(\.name) != ["NEW DISK (Level 1)"] { fail("expected just the new game") }

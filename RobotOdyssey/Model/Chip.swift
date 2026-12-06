@@ -87,9 +87,12 @@ nonisolated enum ChipError: Error, CustomStringConvertible {
     case unknownOpcode(UInt8, at: Int)
     case pastEnd(at: Int)
     case tooDeep(at: Int)
+    /// The prototype: a burn of it would fail (BURN_ERROR).
+    case tooComplex
 
     var description: String {
         switch self {
+        case .tooComplex: "a burn would fail: CHIP TOO COMPLEX (longer than $3DF bytes)"
         case .unknownOpcode(let op, let at): String(format: "unknown opcode $%02X at +$%03X", op, at)
         case .pastEnd(let at): String(format: "no end before +$%03X", at)
         case .tooDeep(let at): String(format: "chips nested too deep at +$%03X", at)
@@ -206,6 +209,8 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
     static let size = 0x400
     /// The chips' objects: chip n is object $E7 + n.
     static let firstObject = 0xE7
+    /// The Innovation Lab's prototype, after the 8 chips (`prototype(in:)`).
+    static let prototypeID = 8
 
     enum Direction: UInt8, Sendable {
         case unused = 0, input = 1, output = 2
@@ -220,9 +225,13 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
     let names: [Int: String]
     let error: ChipError?
 
-    var object: Int { Self.firstObject + id }
+    var isPrototype: Bool { id == Self.prototypeID }
+    /// Its object: the prototype's its pin 1, which the rest follows.
+    var object: Int { isPrototype ? ReverseBurn.prototype : Self.firstObject + id }
     /// Its number as shown: 1-8.
     var number: Int { id + 1 }
+    /// "Chip 3", "Prototype".
+    var title: String { isPrototype ? "Prototype" : "Chip \(number)" }
     var isEmpty: Bool { program?.isEmpty ?? false }
 
     /// The value of the byte at `offset` (0 or 1; anything but 0 is on).
@@ -231,15 +240,36 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
     /// What the byte at `offset` is, else its offset.
     func name(_ offset: Int) -> String { names[offset] ?? String(format: "+$%03X", offset) }
 
-    init(id: Int, address: Int, bytes: [UInt8], directions: [UInt8]) {
+    /// A chip's bytes and directions; `failure`: no program, that error.
+    init(id: Int, address: Int, bytes: [UInt8], directions: [UInt8], failure: ChipError? = nil) {
         self.id = id
         self.address = address
         self.bytes = bytes
         self.directions = directions.map { Direction(rawValue: $0) ?? .unused }
-        let parsed = ChipParser.parse(bytes)
-        program = parsed.program
-        names = parsed.names
-        error = parsed.error
+        if let failure {
+            (program, names, error) = (nil, [:], failure)
+        } else {
+            let parsed = ChipParser.parse(bytes)
+            (program, names, error) = (parsed.program, parsed.names, parsed.error)
+        }
+    }
+
+    /// Chip `id` of `world`, the prototype's too (`prototypeID`).
+    static func slot(_ id: Int, in world: World) -> ChipSlot? {
+        id == prototypeID ? prototype(in: world) : all(in: world).flatMap { (0 ..< count).contains(id) ? $0[id] : nil }
+    }
+
+    /// The Innovation Lab's prototype as a chip: what a burn of it would
+    /// make now (`ReverseBurn.burnPrototype`, the burner's own compile on a
+    /// copy), its address 0; nil in other worlds.  The last world's kept:
+    /// the panes ask for it many times a frame.
+    static func prototype(in world: World) -> ChipSlot? {
+        guard world.symbols is any ChipSymbols else { return nil }
+        return PrototypeCache.shared.slot(mem: world.mem, bank1: world.bank1) {
+            guard let burnt = ReverseBurn.burnPrototype(memory: world.mem, bank1: world.bank1) else { return nil }
+            return ChipSlot(id: prototypeID, address: 0, bytes: burnt.bytes, directions: burnt.directions,
+                            failure: burnt.tooComplex ? .tooComplex : nil)
+        }
     }
 
     /// The world's chips, if its engine's map knows where they are
@@ -258,6 +288,22 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
             return ChipSlot(id: n, address: address, bytes: bytes,
                             directions: Array(world.mem[table + 8 * n ..< table + 8 * n + 8]))
         }
+    }
+}
+
+/// The prototype's last burn (`ChipSlot.prototype`), by the memory it was made from.
+nonisolated private final class PrototypeCache: @unchecked Sendable {
+    static let shared = PrototypeCache()
+    private let lock = NSLock()
+    private var last: (mem: [UInt8], bank1: [UInt8], slot: ChipSlot?)?
+
+    func slot(mem: [UInt8], bank1: [UInt8], make: () -> ChipSlot?) -> ChipSlot? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let last, last.mem == mem, last.bank1 == bank1 { return last.slot }
+        let slot = make()
+        last = (mem, bank1, slot)
+        return slot
     }
 }
 

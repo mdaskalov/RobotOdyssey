@@ -273,6 +273,17 @@ struct Sidebar: View {
                     .foregroundStyle(.orange)
                     .help("Its code differs from the version's: it draws on the page")
             }
+            // The burner's (v2.0's Innovation Lab), with the app's reverse burning.
+            if world.codeCheck?.variant == ReverseBurn.variant, ReverseBurn.isInnovationLab(world.mem) {
+                Text("Innovation Lab").font(.caption).foregroundStyle(.secondary)
+                nativeSwitch(ReverseBurn.name, String(format: "$%04X", ReverseBurn.entry),
+                             help: "The burner's button, also allowing a reverse burn: a chip with a program in the socket "
+                                 + "and an empty prototype build the chip's circuit in the prototype, which then flashes. "
+                                 + "Off: the 6502 code, the burner burns as in the original game")
+                nativeSwitch(ReverseBurn.flashName, String(format: "$%04X", ReverseBurn.flashEntry),
+                             help: "The burn's flashes in Swift: the chip in the socket, after a reverse burn the prototype's body. "
+                                 + "Off: the 6502 code (after a reverse burn only the prototype's pin 1 flashes)")
+            }
             Text("Loader").font(.caption).foregroundStyle(.secondary)
             // v2.0's loader has its own addresses, and no menu natives.
             let v20 = world.version == .v2_0

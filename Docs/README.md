@@ -222,9 +222,19 @@ chip is burned), so it comes in two stages:
       programs at $D000 + $400n, run up to opcode 7 by $F56B; their bytecode
       (PC CHP format) and the pin direction table $F008 are decoded
       (Engine.md "Chips", `Data/ro_chips.py`); v2.0's interpreter read
-      and mapped, the lab's burner found (not yet mapped)
-- [ ] the burner in reverse: a wired chip in the socket with a blank
-      prototype rebuilds the prototype from the chip's program
+      and mapped, the lab's burner mapped (v2.0, `InnovationLab20Symbols`)
+- [x] the burner in reverse (v2.0, native BURN_BUTTON): a chip with a
+      program in the socket and an empty prototype – the burn button builds
+      the chip's circuit in the prototype from the toolbox's parts, nested
+      chips burned into empty chips; aborted with *CHIP TOO COMPLEX* and
+      nothing changed when it can't be done; the prototype's body flashes
+      as a burnt chip does (BURN_FLASH in Swift), the circuit appearing
+      after the last flash; Wipe (Chips pane) empties the chip chosen
+      last: the prototype into the toolbox, a chip by BURN_EMPTY_CHIP; the
+      prototype shown in the Chips pane as a burn of it would make it now
+      (the burner's compile on a copy); BURN_BUTTON and BURN_FLASH
+      switchable in the natives list (Engine.md,
+      *Reverse burning*; `Data/reverse_burn_check.sh`)
 - [x] input: keyboard, joystick, buttons, movement keys (Engine.md "Input")
 - [x] object motion: moving across rooms, walls, screen edges
 - [ ] player: grabbing, entering robots, remote control/solder pen

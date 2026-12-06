@@ -757,10 +757,12 @@ private struct RobotsSection: View {
 
 // MARK: chips
 
-/// The world's 8 chips (`ChipSlot`) as the game has them now: each with
-/// its pins as on the chip (1-4 left, 8-5 right, lit while on), its program's
-/// parts and where its object is.  Click one to see inside it in place of
-/// the room (`ChipView`), again to go back to the room.
+/// The world's 8 chips (`ChipSlot`) as the game has them now, and in the
+/// Innovation Lab the prototype as a burn of it would make it now
+/// (`ChipSlot.prototype`): each with its pins as on the chip (1-4 left,
+/// 8-5 right, lit while on), its program's parts and where its object is.
+/// Click one to see inside it in place of the room (`ChipView`), again to
+/// go back to the room.  Wipe empties the one chosen last.
 private struct ChipsSection: View {
     var model: ViewerModel
     let world: World
@@ -770,7 +772,7 @@ private struct ChipsSection: View {
         DetailSection(.chips, model: model, world: world) {
             if let chips = ChipSlot.all(in: live) {
                 LazyVGrid(columns: cells(230), alignment: .leading, spacing: 4) {
-                    ForEach(chips) { chip in
+                    ForEach(chips + [ChipSlot.prototype(in: live)].compactMap { $0 }) { chip in
                         ChipCell(chip: chip, object: live.object(chip.object))
                             .selected(model.selectedChip == chip.id)
                             .onTapGesture { model.selectedChip = model.selectedChip == chip.id ? nil : chip.id }
@@ -784,6 +786,22 @@ private struct ChipsSection: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
             }
+        } controls: {
+            Button(wipeTitle, systemImage: "eraser") { model.wipeChip() }
+                .buttonStyle(.borderless)
+                .disabled(!model.canWipeChip(world))
+                .help("In the Innovation Lab, by the lab's own code, the chip chosen last: a chip burnt empty "
+                      + "(its wires stay); the prototype's wires cut and its gates, flip-flops and nodes "
+                      + "put back in the toolbox, other objects in it staying")
+        }
+    }
+
+    /// "Wipe Chip 3", "Wipe Prototype": the chip chosen last.
+    private var wipeTitle: String {
+        switch model.lastSelectedChip {
+        case nil: "Wipe Chip"
+        case ChipSlot.prototypeID: "Wipe Prototype"
+        case let chip?: "Wipe Chip \(chip + 1)"
         }
     }
 
@@ -796,10 +814,12 @@ private struct ChipsSection: View {
     }
 
     private func help(_ chip: ChipSlot) -> String {
-        var s = "Chip \(chip.number): its program at " + String(format: "$%04X", chip.address)
+        var s = chip.isPrototype ? "The prototype: what a burn of it would make now (the burner's own compile, "
+            + "parts that lead to no output pin left out)"
+            : "Chip \(chip.number): its program at " + String(format: "$%04X", chip.address)
             + (chip.address < 0xE000 ? " (language card bank 1)" : "")
         if let p = chip.program { s += ", \(p.length) bytes" }
-        if let e = chip.error { s += "; unreadable: \(e)" }
+        if let e = chip.error { s += chip.isPrototype ? "; \(e)" : "; unreadable: \(e)" }
         let pins = chip.directionText
         if !pins.isEmpty { s += "\nPins " + pins }
         return s + "\nClick to see inside it in place of the room"
@@ -816,7 +836,8 @@ private struct ChipCell: View {
         HStack(spacing: 8) {
             ChipPackage(chip: chip).frame(width: 34, height: 46)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Chip \(chip.number)  " + String(format: "$%04X", chip.address)).font(.caption.monospaced())
+                Text(chip.isPrototype ? "Prototype  burnt now" : "Chip \(chip.number)  " + String(format: "$%04X", chip.address))
+                    .font(.caption.monospaced())
                 Text(parts).font(.caption2.monospaced()).foregroundStyle(chip.isEmpty ? .tertiary : .secondary)
                 Text(object.room == World.nowhere ? "object \(hex(object.id)) nowhere"
                      : "object \(hex(object.id)) in room \(hex(object.room))")
@@ -828,7 +849,7 @@ private struct ChipCell: View {
     }
 
     private var parts: String {
-        if let e = chip.error { return "unreadable: \(e)" }
+        if let e = chip.error { return chip.isPrototype ? "\(e)" : "unreadable: \(e)" }
         guard let p = chip.program, !p.isEmpty else { return "empty" }
         return p.census.map { $0.count == 1 ? $0.kind.rawValue : "\($0.count) \($0.kind.rawValue)" }.joined(separator: " · ")
             + " · \(p.length) bytes"

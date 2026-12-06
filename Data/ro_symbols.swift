@@ -28,23 +28,25 @@ struct SymbolTool {
     // MARK: .sym files
 
     /// Each file (Apple2Kit's `SymbolFile`): the symbols of an engine in a
-    /// version, Level 1's own with the levels' (`L1_`); the loader's.
+    /// version, a world's own with its engine's (Level 1's `L1_`, the
+    /// Innovation Lab's `IL_`); the loader's.
     static func writeSymbolFiles(to dir: URL) throws {
         let levels = Variant(engine: .levels, version: .v1_1)
-        let files: [(String, String, Variant, Bool)] = [
-            ("RobotOdyssey.sym", "game symbols, the Robotropolis levels v1.1", levels, true),
-            ("RobotOdyssey_v1.0.sym", "game symbols, the Robotropolis levels v1.0", Variant(engine: .levels, version: .v1_0), true),
-            ("RobotOdysseyKit.sym", "game symbols, Robot Anatomy and Toolkit", Variant(engine: .kit, version: .v1_1), false),
-            ("RobotOdysseyLab.sym", "game symbols, the Innovation Lab and its tutorial", Variant(engine: .lab, version: .v1_1), false),
-            ("RobotOdyssey_v2.0.sym", "game symbols, the Robotropolis levels v2.0", Variant(engine: .levels, version: .v2_0), false),
-            ("RobotOdysseyKit_v2.0.sym", "game symbols, the training worlds v2.0", Variant(engine: .kit, version: .v2_0), false),
-            ("RobotOdysseyLab_v2.0.sym", "game symbols, the Innovation Lab and Chip Design v2.0", Variant(engine: .lab, version: .v2_0), false),
-            ("RobotOdysseyPreview_v2.0.sym", "game symbols, Robotropolis Preview v2.0", Variant(engine: .preview, version: .v2_0), false),
+        let level1 = (Level1Symbols.named, "L1_"), lab = (InnovationLab20Symbols.named, "IL_")
+        let files: [(String, String, Variant, ([NamedSymbol], String)?)] = [
+            ("RobotOdyssey.sym", "game symbols, the Robotropolis levels v1.1", levels, level1),
+            ("RobotOdyssey_v1.0.sym", "game symbols, the Robotropolis levels v1.0", Variant(engine: .levels, version: .v1_0), level1),
+            ("RobotOdysseyKit.sym", "game symbols, Robot Anatomy and Toolkit", Variant(engine: .kit, version: .v1_1), nil),
+            ("RobotOdysseyLab.sym", "game symbols, the Innovation Lab and its tutorial", Variant(engine: .lab, version: .v1_1), nil),
+            ("RobotOdyssey_v2.0.sym", "game symbols, the Robotropolis levels v2.0", Variant(engine: .levels, version: .v2_0), nil),
+            ("RobotOdysseyKit_v2.0.sym", "game symbols, the training worlds v2.0", Variant(engine: .kit, version: .v2_0), nil),
+            ("RobotOdysseyLab_v2.0.sym", "game symbols, the Innovation Lab and Chip Design v2.0", Variant(engine: .lab, version: .v2_0), lab),
+            ("RobotOdysseyPreview_v2.0.sym", "game symbols, Robotropolis Preview v2.0", Variant(engine: .preview, version: .v2_0), nil),
         ]
-        for (name, title, variant, withLevel1) in files {
+        for (name, title, variant, world) in files {
             var file = SymbolFile(comments: comments(title))
             file.add(variant.symbols.named)
-            if withLevel1 { file.add(Level1Symbols.named, prefix: "L1_") }
+            if let (named, prefix) = world { file.add(named, prefix: prefix) }
             try write(file, name, to: dir)
         }
         let loader = SymbolFile(LoaderSymbols.map, comments: comments("boot/menu loader symbols, v1.0 and v1.1"))

@@ -99,6 +99,11 @@ its map – the engine's class, made for the version.
 * `Loader20Symbols` – v2.0's boot, block loader and menu (Loader.md,
   *Version 2.0*; RobotOdysseyLoader_v2.0.sym).
 * `Level1Symbols` – Level 1's own code, for the debugger (`L1_` names).
+* `InnovationLab20Symbols` – v2.0's Innovation Lab's own code: the burner
+  (its tick, the burn button, the conditions, the burn's steps, the
+  flash) and its tables (`IL_` names in RobotOdysseyLab_v2.0.sym); what the
+  natives BURN_BUTTON (reverse burning) and BURN_FLASH and the wipe check and call (Engine.md, *Reverse
+  burning*), with the toolbox's return in `Lab20Symbols`.
 * `GameSounds` – the sounds the worlds play, by name, each with its
   parameters (tone or noise, length, sweep, pitch; several pitches where the
   code computes it): what the native PLAY_SOUNDS names what it played by

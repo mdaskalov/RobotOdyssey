@@ -462,10 +462,117 @@ main loop calls $9345 each tick; a burn flashes the chip 7 times
 | $8E20 | opcode 7 and the node lists |
 | $906D | the 8 pin bytes |
 
-A program longer than $3DF bytes fails (error $0B in $7AEE, $0A87 leaves
-the empty chip EMPTY_CHIP $1F69: 8 pins, `07 FF FF`, length 11, its chip
-table entry zero). These world‑code routines are named here only: the
-lab world has no symbol map of its own yet.
+A program longer than $3DF bytes fails (BURN_ERROR $7AEE = $0B,
+BURN_EMPTY_CHIP $0A87 leaves the empty chip EMPTY_CHIP $1F69: 8 pins,
+`07 FF FF`, length 11, its chip table entry zero); for the next 11 ticks
+BURN_ERROR_BLINK ($0AB9) shows and hides CHIP TOO COMPLEX (text 9) with a
+sound. The world code's names are `InnovationLab20Symbols` (`IL_` in
+RobotOdysseyLab_v2.0.sym).
+
+A burn needs (BURNER_TICK $9345): no tool in hand, the player in the
+Burner Room ($06), the prototype (object 1, its outer pins 1‑8 following
+it) in its place, x $14‑$3B, y $38‑$7F, with no wire on its outer pins, a
+chip in the socket, x $4C‑$63, y $28‑$51, with none on its pins; then a
+new press with the player on the button, x $70‑$80, y $10‑$22
+(BURN_BUTTON $9449). The compile walks back from the prototype's output
+pins: parts no wire leads from to an output are left out.
+
+**The prototype.** Its inside is room $0C, its 8 inner pins
+(PROTOTYPE_PINS $7ABC, stored order: $39‑$3C down the left wall, $40‑$3D
+down the right) of no direction until wired (sprites 1, 2, PIN_TYPES
+$FF); a wire to one gives it and its outer pin a direction (sprites
+$15‑$18). A wire is kept at its output end: WIRE_TO of the output's
+object is the input's object (PIN_TYPES 2 an output, 1 an input). The
+parts come from the toolbox (object $E1, room 5, the lab's engine piece at
+$B8E0), each the next free one, at the player:
+
+| Part | Objects | Routine | Left / in use |
+|---|---|---|---|
+| gate | $67, $6A … $CD: the body (its output, sprites $07‑$0E), then its two input pins following it ($0F‑$12; NOT's second blank) | TOOLBOX_GATE $BA1C, A = kind 0‑7 (TOOLBOX_GATE_KINDS $1418: AND, OR, XOR, NOT, even ones output up) | $1292 (35) / GATE_KINDS $119B (the opcode) |
+| flip‑flop | $25, $27 … $37: two halves ($13, $14), each an input at the bottom and an output on top; their colours are its state | TOOLBOX_FLIP_FLOP $BA9F | $1290 (10) / $1255 |
+| node | $D1‑$DF (sprite $19): input in the middle (NODE_SOURCE $0F57 its source), outputs at the top (WIRE_TO) and the bottom (NODE_BOTTOM_TO $0F66) | TOOLBOX_NODE $BAB9 | $1291 (15) / $119A |
+
+A part goes back the same way: pressed while held over the toolbox
+(TOOLBOX_OVER $BB3B) with no wire on it (PART_UNWIRED $BB68; WIRED_TO
+$1A99 finds a wire that goes to an object), TOOLBOX_RETURN $BAD2 frees it,
+puts it in room $3F and counts it left again. Carrying an object out of its
+room, CARRY_WIRES cuts every wire on it and on the objects that follow it.
+
+A chip (PIN_TYPES $F0) keeps its pins' wires itself: CHIP_PIN_OBJECTS
+$1182, 8 per chip from CHIP_PIN_BASE ($156A by object), in stored order.
+SOLDER_WIRE (Engine.md above; $F59B) takes a gate's, a node's, a
+flip‑flop's or a chip's pin by where the pen's tip is on the object
+(TIP_ON_PIN $F647: $F6D8, $F713, $F8DB, $FEC6) and counts the wire's
+inputs and outputs ($1305, $130C): two of a kind refuse it. A wire
+between two inner pins gives them no direction, so a burn doesn't see it:
+a node between them does.
+
+### Reverse burning (the app's, v2.0)
+
+A wish of the user's, not the game's: with a chip that has a program in the
+socket and the prototype empty (no gate, flip‑flop or node in room $0C,
+none of its inner pins wired; other objects there – chips, sensors,
+robots – don't count), the press that would burn the chip empty builds the chip's circuit
+in the prototype instead (`ReverseBurn`, Natives/ReverseBurn.swift, a
+native at BURN_BUTTON where the code is the Lab's). The lab's own code makes
+it, as a player would: each part by the toolbox routine, put in room $0C
+(SET_OBJECT_ROOM, FOLLOW_LINK for its pins), each wire by SOLDER_WIRE
+pressed twice, the tip put on the pin and TOUCH_ANY made to find the pin's
+object (no solder sound, no wire drawn). A source with several
+destinations goes through a chain of nodes, and so does an input pin wired
+straight to an output pin. A nested chip goes into an empty chip (no
+program, no wire, not held, not the burner's): its program, its length
+($79B1/$79B9 by object) and its pins' directions as a burn writes them.
+The parts lie in rows from the bottom up by their distance from the inputs.
+The press only tries it (memory put back after); when it can be done the
+prototype flashes as a chip does in a burn, and the circuit is built after
+the last flash, so the prototype changes as the flashes end. BURNER_CHIP is
+set to the prototype (object 1) for the flashes; only BURN_FLASH and CHIPS_COLOUR
+read that byte during the flashes. Object 1 is the prototype's pin 1 (pins
+2‑8 are objects 2‑8, following it), its body four pieces, objects
+$09‑$0C (sprite 0, the chips' colour 6), following it too: the original
+BURN_FLASH would flash pin 1 alone. BURN_FLASH ($908D) is a native, also
+where it is reached by a JMP (the tick's `JMP $908D` at $9352 for every
+flash after the first; on JSR only, the original did those), the
+routine in Swift (`ReverseBurn.flash`), that flashes the body when
+BURNER_CHIP is the prototype and is the original otherwise: the first call
+starts 7 flashes (BURN_FLASHES), the chip and the burn button
+(BURN_BUTTON_COLOUR $1302, drawn by the engine at $BE13) orange (5); each
+call after shows the next colour of BURN_COLOURS with sound 9 (WORLD_SOUND,
+room $06), the last with sound 10 and the button white (7). A native on the
+burner's tick (BURNER_TICK, not switched off) sees the last flash and puts
+back the chip in the socket (CHIP_IN_SOCKET, in room $06), pin 1 white and
+the body colour 6, then builds the circuit (if the lab changed meanwhile and
+it can't, CHIP TOO COMPLEX).
+The chip keeps its program; burning the prototype makes it again. Too few gates, flip‑flops, nodes or empty chips,
+or a wire the pen refuses: memory goes back as it was and CHIP TOO COMPLEX
+blinks. `Data/reverse_burn_check.sh` checks it: two chips made for it,
+Chip Design's NOT clock and Level 1's two chips are built and burnt back
+by the original code into the same circuit, and a chip whose nested chip
+finds no empty chip leaves everything as it was; the body's colour is
+followed tick by tick through the flashes, the prototype empty until the
+last; first it compares the
+native BURN_FLASH with the original over a burn, tick by tick (memory the
+same but for the stack page). BURN_BUTTON (reverse burning) and
+BURN_FLASH are among the sidebar's native routines in the Innovation Lab
+(*Innovation Lab*): BURN_BUTTON off, the burner burns as in the original
+game; BURN_FLASH off, the original flashes (pin 1 after a reverse burn).
+
+**Wipe** (the Chips pane's header: *Wipe Chip n* or *Wipe Prototype*, the
+chip chosen last there; in the Innovation Lab while the game runs there and
+that chip isn't empty) empties it at the burner's next tick
+(`Machine.wipeChip`). A chip is burnt empty by BURN_EMPTY_CHIP ($0A87:
+EMPTY_CHIP's bytes, length 11, pins unused; BURNER_CHIP and BURN_PAGE
+set for it and put back); its wires stay. The prototype is emptied by the
+lab's code as the player would:
+each inner pin and part "carried" out of room $0C (CARRY_WIRES, CARRY_ROOM
+another room) has its wires cut, then each part, held over the toolbox,
+goes back by TOOLBOX_RETURN and the objects that follow it with it
+(MOVE_LINKED_OBJECTS); no sound. Other objects stay, nested chips with
+their programs. A part held, or a wire started at one, is let go; anything
+refused puts memory back as it was. The check wipes each burnt chip and
+each built prototype – the toolbox's counts must be as before – and builds
+again with a chip lying in the room.
 
 ### In the viewer
 
@@ -479,6 +586,19 @@ columns by the longest path from the inputs with feedback routed below,
 nested chips as boxes that open with a click (back with < or ⌘[), parts
 and pins dragged to untangle it – and its **listing** as `ro_chip_disasm.py` prints it,
 every byte with its value, refreshed each tick.
+
+In the Innovation Lab the **prototype** follows the 8 chips (`ChipSlot.prototype`,
+id 8): what a burn of it would make now, by the burner's own compile
+(BURN_COMPILE $93E9, the tick after a press's first flash, to its RTS) run
+on a copy of the machine (`ReverseBurn.burnPrototype`): BURNER_CHIP a
+chip that can't be in the prototype (in another room, else with no wire),
+its CHIP_PAGES entry $40 (hi‑res page 2, which a burn doesn't read). So it
+is a burn's: parts that lead to no output pin are left out, a wire between
+two inner pins isn't seen, the values are the pins', gate inputs' and
+flip‑flops' colours (as a burn reads them), nested chips' programs copied
+as they run; BURN_ERROR: *CHIP TOO COMPLEX*. Kept for the memory it was
+made from (about 0.5 ms each). `reverse_burn_check.sh` compares it with
+what the original burner makes.
 
 ## Timing
 

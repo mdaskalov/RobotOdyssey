@@ -244,7 +244,7 @@ struct LoaderCheck {
             fail("not back in Level 1 (PC \(hex(Int(session.machine.apple.cpu.pc))))")
             return nil
         }
-        guard let disk = session.drive.takeWritten() else {
+        guard let disk = session.drive.takeWritten().first else {
             fail("nothing written")
             return nil
         }
@@ -357,7 +357,7 @@ struct LoaderCheck {
             fail("not back in Level 1 (PC \(hex(Int(session.machine.apple.cpu.pc))))")
             return
         }
-        guard let disk = session.drive.takeWritten() else {
+        guard let disk = session.drive.takeWritten().first else {
             fail("nothing written")
             return
         }

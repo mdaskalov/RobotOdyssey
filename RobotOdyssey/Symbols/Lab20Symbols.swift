@@ -247,6 +247,88 @@ nonisolated final class Lab20Symbols: GameSymbols, ToolSymbols, @unchecked Senda
 
     /// The chip object in the burner's socket, 0 none.
     let burnerChip = Byte(0x1F74, guess: true)
+    /// Per chip object ($E7-$EE): its first entry in CHIP_PIN_OBJECTS, 8n.
+    let chipPinBase = Table(0x156A)
+    /// 8 per chip, its pins in stored order (1-4, then 8-5): the object at
+    /// the other end of the pin's wire, 0 none.  A chip keeps its pins'
+    /// wires itself (the ends at $1082/$10C2/$1102/$1142, the other end's
+    /// pin at $11C2).
+    let chipPinObjects = Table(0x1182)
+    // The toolbox (object $E1, room 5, the lab's piece at $B8E0): a press on
+    // one of its parts makes one at the player's place and room, the next
+    // free one of its kind, and takes 1 off the parts left it shows.
+    /// A gate of kind A (an index of TOOLBOX_GATE_KINDS) in the first free
+    /// gate (TOOLBOX_FREE_GATE): its sprite, colour and two input pins, the
+    /// objects after it, which follow it; CURRENT_OBJECT the gate.  Nothing
+    /// when none is free.
+    let toolboxGate = Routine(0xBA1C)
+    /// Y the first free gate (GATE_KINDS 0) of objects $67, $6A … $CD (three
+    /// objects each), A 1; A 0 when none is.
+    let toolboxFreeGate = Routine(0xBA8B)
+    /// The first free flip-flop of objects $25, $27 … $37 (FLIP_FLOPS_USED;
+    /// its two halves, the second following the first), CURRENT_OBJECT the
+    /// first half.  Nothing when none is free.
+    let toolboxFlipFlop = Routine(0xBA9F)
+    /// The first free node of objects $D1-$DF (NODES_USED), CURRENT_OBJECT
+    /// it.  Nothing when none is free.
+    let toolboxNode = Routine(0xBAB9)
+    /// The toolbox's text: the parts left (TOOLBOX_LEFT) as numbers.
+    let toolboxCounts = Routine(0xBC42)
+    /// A press with the part HELD_OBJECT over the toolbox (TOOLBOX_OVER),
+    /// nothing wired to it (PART_UNWIRED): the part put back, free again
+    /// (GATE_KINDS, FLIP_FLOPS_USED or NODES_USED 0), in room $3F
+    /// (SET_OBJECT_ROOM; the objects that follow it go there with
+    /// MOVE_LINKED_OBJECTS), 1 more left, nothing held, GRAB_STATE $FF.
+    let toolboxReturn = Routine(0xBAD2)
+    /// A 1 with object A over the toolbox (object $E1): x $05-$3E, y -$02-$37 from it.
+    let toolboxOver = Routine(0xBB3B)
+    /// A 0 with part Y unwired: a gate (no wire on it or its two pins), a
+    /// node (none on its three) or a flip-flop's first half (none on
+    /// either), RETURN_FLIP_FLOP or RETURN_NODE then 1; else A 1.
+    let partUnwired = Routine(0xBB68)
+    let returnFlipFlop = Byte(0x1352)
+    let returnNode = Byte(0x1353)
+    /// A (and X) the object whose wire goes to object A: by WIRE_TO, a
+    /// node's bottom pin (NODE_BOTTOM_TO) or a chip's pin (CHIP_PIN_OBJECTS,
+    /// X the chip); 0 none.
+    let wiredTo = Routine(0x1A99)
+    /// The flip-flops, nodes and gates left, as the toolbox shows them.
+    let flipFlopsLeft = Byte(0x1290)
+    let nodesLeft = Byte(0x1291)
+    let gatesLeft = Byte(0x1292)
+    /// Per gate kind (TOOLBOX_GATE's A, 0-7): the gate's opcode (1 AND, 2 OR,
+    /// 3 XOR, 4 NOT), each twice: even, its output up and its inputs below
+    /// (sprites $07, $09, $0B, $0D), odd upside down.
+    let toolboxGateKinds = Table(0x1418)
+    /// Per object: a gate's opcode, 0 a free gate.
+    let gateKinds = Table(0x119B)
+    /// Per object: 1 a flip-flop in use.
+    let flipFlopsUsed = Table(0x1255)
+    /// Per object: 1 a node in use.
+    let nodesUsed = Table(0x119A)
+    // A node (sprite $19, PIN_TYPES $FD) has three pins: its input in the
+    // middle, an output at the top (WIRE_TO) and one at the bottom.
+    /// Per node: the object wired into its middle pin, 0 none.
+    let nodeSource = Table(0x0F57)
+    /// Per node: the object its bottom pin's wire goes to (its ends at
+    /// $0F75/$0F84/$0F93/$0FA2).
+    let nodeBottomTo = Table(0x0F66)
+    // SOLDER_WIRE's other variables: the ends of the wire being made.
+    /// How many ends are an output (a node's top or bottom pin, a flip-flop's
+    /// top, a chip's output pin): two refuse the wire.
+    let solderOutputs = Byte(0x1305)
+    /// Not 0: a node is one end.
+    let solderNode = Byte(0x1306)
+    /// The pin the wire started at, and its PIN_TYPES entry (SOLDER_PIN, SOLDER_PIN_TYPE are the end's).
+    let solderStartPin = Byte(0x1307)
+    let solderStartType = Byte(0x1308)
+    /// How many ends are an input (a node's middle pin, a flip-flop's
+    /// bottom, a chip's input pin): two refuse the wire.
+    let solderInputs = Byte(0x130C)
+    /// Not 0 while SOLDER_TOUCH cuts a wire.
+    let unsoldering = Byte(0x1311)
+    /// The chip's pin TIP_ON_PIN found (0-7, stored order), where the tip is.
+    let tipChipPin = Byte(0xFEC5)
 
     /// The chips' pages (`Levels20Symbols.chipPages`).
     let chipPages = Table(0xF000)
@@ -254,6 +336,9 @@ nonisolated final class Lab20Symbols: GameSymbols, ToolSymbols, @unchecked Senda
     /// The flashes left while a chip burns, 7 down to 0 (its colour from
     /// the table at $70DC).
     let burnFlashes = Byte(0xF048)
+    /// The burner's button's colour (drawn at $BE13): orange (5) while a
+    /// chip burns, white (7) when the burn is over or failed.
+    let burnButtonColour = Byte(0x1302)
 
     /// CHIP_RUN's stack of chips: its entries above the first, high and
     /// low bytes.

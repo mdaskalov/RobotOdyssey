@@ -47,6 +47,7 @@ final class ViewerModel {
                 thumbnails.removeAll()
                 selection = nil
                 selectedChip = nil
+                lastSelectedChip = nil
                 chipMoves.removeAll()
                 if let w = selectedWorld, !w.isRoomUsed(selectedRoom) {
                     selectedRoom = (0 ..< World.roomCount).first { w.isRoomUsed($0) } ?? 0
@@ -67,11 +68,39 @@ final class ViewerModel {
     /// Where the chip view's parts and pins were dragged: by the chip (a
     /// nested one too) whose schematic they are in, by part id or pin byte.
     var chipMoves: [ChipProgram: [Int: CGSize]] = [:]
-    /// The chip chosen in the details' Chips (0-7, shown 1-8): while they are shown,
-    /// the canvas shows what is inside it (`shownChip`, `ChipView`).
-    var selectedChip: Int?
+    /// The chip chosen in the details' Chips (`ChipSlot.id`: 0-7, shown
+    /// 1-8, or the Innovation Lab's prototype, `ChipSlot.prototypeID`):
+    /// while they are shown, the canvas shows what is inside it
+    /// (`shownChip`, `ChipView`).
+    var selectedChip: Int? {
+        didSet { if let selectedChip { lastSelectedChip = selectedChip } }
+    }
+    /// The chip chosen last, still when the room is shown again: the one the
+    /// Chips pane's Wipe wipes.
+    private(set) var lastSelectedChip: Int?
     /// The chip the canvas shows in place of the room, if any.
     var shownChip: Int? { showDetails && detail == .chips ? selectedChip : nil }
+
+    /// The Chips pane's Wipe can be done: the game runs in `world`, the
+    /// Innovation Lab, a chip was chosen and isn't empty – the prototype
+    /// not empty by `ReverseBurn.prototypeIsEmpty` (a gate, flip-flop or
+    /// node in it, or a wire on its inner pins), a chip with parts – and
+    /// no wipe waits.
+    func canWipeChip(_ world: World) -> Bool {
+        guard let chip = lastSelectedChip, let loop, loop.world == world.id, loop.loop.wipeChip == nil else { return false }
+        let contents = contents(world)
+        let live = contents.world
+        guard contents.live, ReverseBurn.isInnovationLab(live.mem) else { return false }
+        if chip == ChipSlot.prototypeID { return !ReverseBurn.prototypeIsEmpty(live.mem) }
+        return ChipSlot.slot(chip, in: live).map { !$0.isEmpty } ?? false
+    }
+
+    /// Wipes the chip chosen last at the burner's next tick, by the lab's
+    /// own code (`ReverseBurn`): the prototype's wires cut and its parts
+    /// back in the toolbox, a chip burnt empty.
+    func wipeChip() {
+        loop?.loop.wipeChip = lastSelectedChip
+    }
     /// How the Apple's pixels are coloured (the toolbar's Display), kept.
     var mode = UserDefaults.standard.string(forKey: "displayMode").flatMap(Screen.Style.init(rawValue:)) ?? .color {
         didSet {
@@ -133,10 +162,21 @@ final class ViewerModel {
 
     /// At launch, with a zoom kept from before, the window sized for it (the
     /// game alone): the window as macOS restored it or its default size
-    /// would not be the room's.
+    /// would not be the room's.  With Fit the window keeps its height and
+    /// takes the room's width at it (`fitsWindow`): restored as it was with
+    /// the sidebar shown it would be wider than the room.
     func sizeWindowAtLaunch() {
-        sizeWindow(growingDetails: false)
+        if zoom == 0 {
+            fitsWindow = true
+            sizingWindow = true
+            windowSizings += 1
+        } else {
+            sizeWindow(growingDetails: false)
+        }
     }
+    /// With Fit the window is to take the room's width (`sizeWindowAtLaunch`);
+    /// cleared once it has (`WindowSizer`).
+    @ObservationIgnored var fitsWindow = false
 
     /// With a zoom the window sized for it (the panels shown); the canvas's
     /// sizes until then leave the zoom as it is.

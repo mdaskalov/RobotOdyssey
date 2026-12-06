@@ -11,7 +11,8 @@ import SwiftUI
 /// left corner and stays on the screen; when the screen has no room for it
 /// the window fills the screen and the zoom becomes Fit.  Resizing the
 /// window by hand makes the zoom Fit too, but for its height with the
-/// details shown: they take it.
+/// details shown: they take it.  At launch with Fit the window takes the
+/// room's width at its height (restored, it may be wide for a sidebar).
 @MainActor
 final class WindowSizer {
     private weak var window: NSWindow?
@@ -58,14 +59,20 @@ final class WindowSizer {
             self.apply(model)
             DispatchQueue.main.async {
                 model.sizingWindow = false
+                model.fitsWindow = false
                 model.checkZoom()
             }
         }
     }
 
-    /// The window sized for `model.zoom` (1…5); Fit leaves it as it is.
+    /// The window sized for `model.zoom` (1…5); Fit leaves it as it is, but
+    /// at launch (`model.fitsWindow`) it takes the room's width.
     private func apply(_ model: ViewerModel) {
-        guard model.zoom > 0, let window else { return }
+        guard model.zoom > 0 else {
+            if model.fitsWindow { fitWidth(model) }
+            return
+        }
+        guard let window else { return }
         let room = CGSize(width: 280 * CGFloat(model.zoom), height: 192 * CGFloat(model.zoom))
         let space = model.viewSpace
         guard space.width > 0, space.height > 0 else { return }
@@ -97,6 +104,30 @@ final class WindowSizer {
         frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - size.width)
         frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - size.height)
         guard frame != window.frame else { return }
+        setFrame(frame, of: window)
+    }
+
+    /// Fit: the window as wide as the room at the view's height (the game
+    /// alone), keeping its top left corner; if the screen is too narrow for
+    /// that, the screen's width and the room's height at it.
+    private func fitWidth(_ model: ViewerModel) {
+        guard let window, !model.showDetails, !window.styleMask.contains(.fullScreen) else { return }
+        let space = model.viewSpace
+        guard space.width > 0, space.height > 0,
+              let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        var frame = window.frame
+        let chrome = CGSize(width: frame.width - space.width, height: frame.height - space.height)
+        var size = CGSize(width: (chrome.width + space.height * 280 / 192).rounded(), height: frame.height)
+        if size.width > visible.width {
+            size = CGSize(width: visible.width,
+                          height: (chrome.height + (visible.width - chrome.width) * 192 / 280).rounded())
+        }
+        let top = frame.maxY
+        frame.size = size
+        frame.origin.y = top - size.height
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - size.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - size.height)
+        guard abs(frame.width - window.frame.width) > 0.5 || abs(frame.height - window.frame.height) > 0.5 else { return }
         setFrame(frame, of: window)
     }
 

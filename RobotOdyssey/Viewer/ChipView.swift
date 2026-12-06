@@ -98,7 +98,7 @@ struct ChipView: View {
     @AppStorage("chipViewMode") private var mode = ChipViewMode.schematic
 
     var body: some View {
-        let slot = ChipSlot.all(in: model.contents(world).world)?[safe: chip]
+        let slot = ChipSlot.slot(chip, in: model.contents(world).world)
         VStack(spacing: 0) {
             header(slot)
             Divider()
@@ -128,7 +128,7 @@ struct ChipView: View {
                 .disabled(path.isEmpty)
                 .keyboardShortcut("[", modifiers: .command)
                 .help("Back to the chip around this one (⌘[)")
-            Button("Chip \(chip + 1)") { open([]) }
+            Button(title(slot)) { open([]) }
                 .buttonStyle(.borderless)
                 .fontWeight(path.isEmpty ? .semibold : .regular)
             ForEach(Array(names(slot).enumerated()), id: \.offset) { i, name in
@@ -179,9 +179,13 @@ struct ChipView: View {
         return out
     }
 
+    private func title(_ slot: ChipSlot?) -> String {
+        slot?.title ?? (chip == ChipSlot.prototypeID ? "Prototype" : "Chip \(chip + 1)")
+    }
+
     private func info(_ slot: ChipSlot) -> String {
-        var s = String(format: "$%04X", slot.address)
-        if let p = slot.program { s += " · \(p.length) bytes" }
+        var s = slot.isPrototype ? "burnt now" : String(format: "$%04X", slot.address)
+        if let p = slot.program { s += (s.isEmpty ? "" : " · ") + "\(p.length) bytes" }
         let pins = slot.directionText
         return s + (pins.isEmpty ? "" : " · pins " + pins)
     }
@@ -259,21 +263,26 @@ struct ChipView: View {
     private func message(_ slot: ChipSlot?) -> some View {
         VStack(spacing: 6) {
             Image(systemName: "cpu").font(.largeTitle).foregroundStyle(.tertiary)
-            if let slot, let error = slot.error {
-                Text("Chip \(chip + 1) can't be read").font(.headline)
+            if let slot, slot.isPrototype, let error = slot.error {
+                Text("The prototype can't be burnt").font(.headline)
                 Text(error.description).foregroundStyle(.secondary)
-            } else if slot != nil {
-                Text("Chip \(chip + 1) is empty").font(.headline)
+            } else if let slot, let error = slot.error {
+                Text("\(slot.title) can't be read").font(.headline)
+                Text(error.description).foregroundStyle(.secondary)
+            } else if let slot, slot.isPrototype {
+                Text("The prototype is empty").font(.headline)
+                Text("A burn of it would make the empty chip: no part leads to an output pin.").foregroundStyle(.secondary)
+            } else if let slot {
+                Text("\(slot.title) is empty").font(.headline)
                 Text("Its program is the empty chip's: no parts, no wires.").foregroundStyle(.secondary)
+            } else if chip == ChipSlot.prototypeID {
+                Text("No prototype here").font(.headline)
+                Text("Only the Innovation Lab has one.").foregroundStyle(.secondary)
             } else {
                 Text("No chips here").font(.headline)
             }
         }
     }
-}
-
-private extension Array {
-    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
 // MARK: listing
@@ -314,27 +323,27 @@ private struct ChipListing: View {
         let indent = Text(String(repeating: "    ", count: line.depth))
         switch line.role {
         case .header:
-            return indent + Text(line.operation + " {").bold()
+            return Text("\(indent)\(Text(line.operation + " {").bold())")
         case .end:
-            return indent + Text("}")
+            return Text("\(indent)}")
         default:
-            var text = indent + Text(line.operation.padding(toLength: 7, withPad: " ", startingAt: 0)).bold()
-            for t in line.inputs { text = text + Text(" ") + token(t) }
+            var text = Text("\(indent)\(Text(line.operation.padding(toLength: 7, withPad: " ", startingAt: 0)).bold())")
+            for t in line.inputs { text = Text("\(text) \(token(t))") }
             if !line.outputs.isEmpty {
-                text = text + Text(" →").foregroundStyle(.secondary)
+                text = Text("\(text)\(Text(" →").foregroundStyle(.secondary))")
                 for (i, list) in line.outputs.enumerated() {
-                    if i > 0 { text = text + Text("  |").foregroundStyle(.tertiary) }
-                    if list.isEmpty { text = text + Text(" –").foregroundStyle(.tertiary) }
-                    for t in list { text = text + Text(" ") + token(t) }
+                    if i > 0 { text = Text("\(text)\(Text("  |").foregroundStyle(.tertiary))") }
+                    if list.isEmpty { text = Text("\(text)\(Text(" –").foregroundStyle(.tertiary))") }
+                    for t in list { text = Text("\(text) \(token(t))") }
                 }
             }
-            if !line.note.isEmpty { text = text + Text("  " + line.note).foregroundStyle(.secondary) }
+            if !line.note.isEmpty { text = Text("\(text)\(Text("  " + line.note).foregroundStyle(.secondary))") }
             return text
         }
     }
 
     private func token(_ t: ChipLine.Token) -> Text {
-        Text(t.name) + Text("=\(t.value)").foregroundStyle(t.value != 0 ? ChipColours.on : .secondary)
+        Text("\(Text(verbatim: t.name))\(Text(verbatim: "=\(t.value)").foregroundStyle(t.value != 0 ? ChipColours.on : .secondary))")
     }
 }
 

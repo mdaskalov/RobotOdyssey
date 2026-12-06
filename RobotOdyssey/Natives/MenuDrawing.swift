@@ -207,12 +207,8 @@ nonisolated final class Fingerprint {
     private let code: Code
     private var last: (bytes: [UInt8], matches: Bool)?
 
-    init(_ routine: KeyPath<LoaderSymbols, Routine>) {
-        code = LoaderSymbols.map[keyPath: routine].code!
-    }
-
-    init(_ routine: KeyPath<Loader20Symbols, Routine>) {
-        code = Loader20Symbols.map[keyPath: routine].code!
+    init<Map: SharedSymbolMap>(_ routine: KeyPath<Map, Routine>) {
+        code = Map.map[keyPath: routine].code!
     }
 
     func matches(_ mem: [UInt8]) -> Bool {
