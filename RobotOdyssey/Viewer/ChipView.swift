@@ -1,9 +1,56 @@
+import AppKit
 import SwiftUI
 
 /// What the chip view shows: the schematic, the listing or both.
 enum ChipViewMode: String, CaseIterable, Identifiable {
     case schematic = "Schematic", listing = "Listing", both = "Both"
     var id: String { rawValue }
+}
+
+/// A part's name as the chip views show it ("AND3", "FF1.out1",
+/// "Chip2.pin4"): every part's type bold, its number a subscript, so the
+/// type stands out.
+enum ChipNameText {
+    /// The caption size: the listing's and the chips' names in the schematic.
+    static let captionSize = NSFont.preferredFont(forTextStyle: .caption1).pointSize
+
+    /// `name` at `size`; `bold`: the rest of it bold too (a key).
+    static func text(_ name: String, size: CGFloat, design: Font.Design = .default, bold: Bool = false) -> Text {
+        let font = Font.system(size: size, design: design)
+        let small = Font.system(size: (size * 0.75).rounded(), design: design)
+        func plain(_ s: Substring) -> Text {
+            let t = Text(verbatim: String(s)).font(font)
+            return bold ? t.bold() : t
+        }
+        var out = Text(verbatim: ""), rest = name[...]
+        while let m = rest.firstMatch(of: /(XOR|AND|OR|NOT|FF|Chip|Node)(\d+)/) {
+            let type = Text(verbatim: String(m.1)).font(font).bold()
+            let number = Text(verbatim: String(m.2)).font(small).baselineOffset(-(size * 0.25).rounded())
+            out = Text("\(out)\(plain(rest[..<m.range.lowerBound]))\(type)\(number)")
+            rest = rest[m.range.upperBound...]
+        }
+        return Text("\(out)\(plain(rest))")
+    }
+
+    /// `name` as `text` makes it, monospaced, for an AppKit text.
+    static func attributed(_ name: String, size: CGFloat, bold: Bool = false, colour: NSColor) -> NSAttributedString {
+        let regular = NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
+        let heavy = NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+        let small = NSFont.monospacedSystemFont(ofSize: (size * 0.75).rounded(), weight: .regular)
+        let out = NSMutableAttributedString()
+        func add(_ s: Substring, _ font: NSFont, offset: CGFloat = 0) {
+            out.append(NSAttributedString(string: String(s), attributes: [.font: font, .foregroundColor: colour, .baselineOffset: offset]))
+        }
+        var rest = name[...]
+        while let m = rest.firstMatch(of: /(XOR|AND|OR|NOT|FF|Chip|Node)(\d+)/) {
+            add(rest[..<m.range.lowerBound], regular)
+            add(m.1, heavy)
+            add(m.2, small, offset: -(size * 0.25).rounded())
+            rest = rest[m.range.upperBound...]
+        }
+        add(rest, regular)
+        return out
+    }
 }
 
 /// The colours of the chip views: a byte on as the game's hot wires
@@ -80,21 +127,25 @@ struct ChipPackage: View {
 
 /// What is inside the chip chosen in the details' Chips (`ViewerModel.shownChip`),
 /// in place of the room: a schematic laid out from its program
-/// (`ChipLayout`), its listing (`ChipSlot.listing`), or both, the values as
-/// the game has them now.  A nested chip opens with a click; the path to it
-/// is above (with a back button), with the chip's address and pins.  Parts
-/// and pins can be dragged (`ViewerModel.chipMoves`).
+/// (`ChipLayout`), its description (`ChipSlot.listing`), or both, the
+/// values as the game has them now.  A nested chip opens with a click; the
+/// path to it is above (with a back button), with the chip's address and
+/// pins.  Parts and pins can be dragged (`ViewerModel.chipMoves`); a click
+/// on an input pin with no wire switches it in the running game
+/// (`ViewerModel.setChipPin`).
 struct ChipView: View {
     var model: ViewerModel
     let world: World
     let chip: Int
     /// The nested chips opened (their parts' ids), outermost first.
     @State private var path: [Int] = []
-    /// The part chosen (in the schematic or the listing) and the one under the pointer.
+    /// The part chosen (in the schematic or the listing) and the part or pin under the pointer.
     @State private var chosen: Int?
     @State private var hovered: Int?
     @State private var layouts = ChipLayoutCache()
     @State private var zoom = 1.0
+    /// The listing's widest line (with its padding), as measured.
+    @State private var listingWidth: CGFloat?
     @AppStorage("chipViewMode") private var mode = ChipViewMode.schematic
 
     var body: some View {
@@ -158,10 +209,12 @@ struct ChipView: View {
             .labelsHidden()
             .controlSize(.small)
             .fixedSize()
+            // Esc also while the listing has the keys (the room's canvas closes it itself).
             Button("Back to the Room", systemImage: "xmark") { model.selectedChip = nil }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
-                .help("Show the room again")
+                .keyboardShortcut(.cancelAction)
+                .help("Show the room again (Esc)")
         }
         .controlSize(.small)
         .padding(.horizontal, 10)
@@ -215,47 +268,67 @@ struct ChipView: View {
         case .schematic:
             schematic(slot, level, lines)
         case .listing:
-            ChipListing(slot: slot, lines: lines, chosen: chosen) { choose($0, in: slot) }
+            ChipListing(lines: lines, chosen: chosen, width: $listingWidth) { choose($0, in: slot) }
         case .both:
-            HStack(spacing: 0) {
+            // The divider moves: the listing from a narrow column up to its
+            // widest line (unknown until measured: no limit).
+            HSplitView {
                 schematic(slot, level, lines)
-                Divider()
-                ChipListing(slot: slot, lines: lines, chosen: chosen) { choose($0, in: slot) }
-                    .frame(width: 380)
+                    .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
+                ChipListing(lines: lines, chosen: chosen, width: $listingWidth) { choose($0, in: slot) }
+                    .frame(minWidth: Self.listingMinWidth, idealWidth: 420,
+                           maxWidth: listingWidth.map { max(Self.listingMinWidth, $0) } ?? .infinity,
+                           maxHeight: .infinity)
             }
         }
     }
 
+    private static let listingMinWidth: CGFloat = 220
+
     private func schematic(_ slot: ChipSlot, _ level: ChipProgram, _ listing: [ChipLine]) -> some View {
         let directions = level.start == 0 && slot.directions.contains { $0 != .unused } ? slot.directions : nil
         let layout = layouts.layout(level, directions: directions)
-        let lines = Dictionary(listing.compactMap { l in l.partID.map { ($0, l) } }) { a, _ in a }
+        let notes = listing.notes
+        let settable = settablePins(slot, level, layout)
         let moves = Binding { model.chipMoves[level] ?? [:] } set: { model.chipMoves[level] = $0.isEmpty ? nil : $0 }
-        return ChipSchematic(slot: slot, layout: layout, zoom: zoom, chosen: chosen, hovered: $hovered, moves: moves) { id in
-            if let id, let part = level.parts.first(where: { $0.id == id }), part.nested != nil {
+        return ChipSchematic(slot: slot, layout: layout, zoom: zoom, chosen: chosen, settable: settable,
+                             hovered: $hovered, moves: moves) { id in
+            if let id, layout.pins.contains(where: { $0.id == id }) {
+                // A pin: one that can be set switches, the others take no click.
+                if settable.contains(id) { model.setChipPin(slot.id, index: id, on: slot.value(id) == 0, in: world) }
+            } else if let id, let part = level.parts.first(where: { $0.id == id }), part.nested != nil {
                 open(path + [id])
             } else {
                 chosen = id == chosen ? nil : id
             }
         }
         .overlay(alignment: .bottomLeading) {
-            if let id = hovered ?? chosen, let line = lines[id] {
-                Text(line.text.trimmingCharacters(in: .whitespaces))
+            if let id = hovered ?? chosen, let lines = notes[id] {
+                let hint = settable.contains(id)
+                    ? Text(verbatim: "   click: \(slot.value(id) == 0 ? "on" : "off")").foregroundStyle(.secondary) : Text(verbatim: "")
+                Text("\(ChipListing.styled(lines))\(hint)")
                     .font(.caption.monospaced())
-                    .foregroundStyle(ChipColours.line)
-                    .lineLimit(2)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 5))
+                    .environment(\.colorScheme, .dark)
                     .padding(8)
                     .allowsHitTesting(false)
             }
         }
     }
 
+    /// The pins a click sets: the chip's own inputs (not a nested chip's,
+    /// not the prototype's) with no wire on the chip in the room – the game
+    /// leaves those as they are (CHIP_PINS_UPDATE) – while the game runs.
+    private func settablePins(_ slot: ChipSlot, _ level: ChipProgram, _ layout: ChipLayout) -> Set<Int> {
+        guard level.start == 0, !slot.isPrototype, model.runsChips(world) else { return [] }
+        return Set(layout.pins.filter { $0.input == true && !slot.wired[$0.byte] }.map(\.byte))
+    }
+
     /// A line of the listing chosen: its part, in the chip it is in.
     private func choose(_ line: ChipLine, in slot: ChipSlot) {
-        guard let id = line.partID, let path = slot.path(to: id) else { return }
+        guard let id = line.item, let path = slot.path(to: id) else { return }
         if path != self.path { open(path) }
         chosen = id
     }
@@ -287,71 +360,175 @@ struct ChipView: View {
 
 // MARK: listing
 
-/// The chip's listing as the disassembler prints it, every byte with its
-/// value lit; click a line to choose its part in the schematic.
-private struct ChipListing: View {
-    let slot: ChipSlot
+/// The chip's description (`ChipSlot.listing`), every name lit by its
+/// value, as one text: a drag selects (to copy), a click chooses the
+/// line's part in the schematic (`choose`); the chosen part's lines are
+/// marked and scrolled to.
+private struct ChipListing: NSViewRepresentable {
     let lines: [ChipLine]
     let chosen: Int?
+    /// Set to the widest line's width (with the padding and a legacy scroller).
+    @Binding var width: CGFloat?
     let choose: (ChipLine) -> Void
 
-    var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(lines) { line in
-                        row(line)
-                            .padding(.horizontal, 6)
-                            .background(line.partID != nil && line.partID == chosen ? Color.accentColor.opacity(0.25) : .clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture { choose(line) }
-                            .id(line.id)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-            .onChange(of: chosen) {
-                if let line = lines.first(where: { $0.partID == chosen && $0.role.isPart }) {
-                    withAnimation { scroll.scrollTo(line.id, anchor: .center) }
-                }
-            }
-        }
-        .font(.caption.monospaced())
+    static let inset = NSSize(width: 6, height: 6)
+
+    final class Coordinator {
+        var lines: [ChipLine] = []
+        /// Each line's characters, its newline included.
+        var ranges: [NSRange] = []
+        var chosen: Int?
+        var choose: (ChipLine) -> Void = { _ in }
     }
 
-    private func row(_ line: ChipLine) -> some View {
-        let indent = Text(String(repeating: "    ", count: line.depth))
-        switch line.role {
-        case .header:
-            return Text("\(indent)\(Text(line.operation + " {").bold())")
-        case .end:
-            return Text("\(indent)}")
-        default:
-            var text = Text("\(indent)\(Text(line.operation.padding(toLength: 7, withPad: " ", startingAt: 0)).bold())")
-            for t in line.inputs { text = Text("\(text) \(token(t))") }
-            if !line.outputs.isEmpty {
-                text = Text("\(text)\(Text(" →").foregroundStyle(.secondary))")
-                for (i, list) in line.outputs.enumerated() {
-                    if i > 0 { text = Text("\(text)\(Text("  |").foregroundStyle(.tertiary))") }
-                    if list.isEmpty { text = Text("\(text)\(Text(" –").foregroundStyle(.tertiary))") }
-                    for t in list { text = Text("\(text) \(token(t))") }
-                }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        let text = ListingTextView(usingTextLayoutManager: false)
+        text.coordinator = context.coordinator
+        text.isEditable = false
+        text.isSelectable = true
+        text.isRichText = true
+        text.drawsBackground = false
+        text.textContainerInset = Self.inset
+        text.textContainer?.lineFragmentPadding = 0
+        // No wrapping: as wide as the widest line, at least as the view.
+        text.isHorizontallyResizable = true
+        text.isVerticallyResizable = true
+        text.autoresizingMask = [.width]
+        text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        text.textContainer?.widthTracksTextView = false
+        text.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        text.selectedTextAttributes = [.backgroundColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor.white.withAlphaComponent(0.3) : NSColor.black.withAlphaComponent(0.15)
+        }]
+        scroll.documentView = text
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let text = scroll.documentView as? ListingTextView, let storage = text.textStorage else { return }
+        let c = context.coordinator
+        c.choose = choose
+        let (string, ranges) = Self.attributed(lines)
+        if !storage.isEqual(to: string) {
+            // Each tick: the same text but its values, the selection kept.
+            let selection = text.selectedRanges
+            storage.setAttributedString(string)
+            let length = storage.length
+            text.selectedRanges = selection.map {
+                let r = $0.rangeValue
+                return NSValue(range: NSRange(location: min(r.location, length), length: min(r.length, length - min(r.location, length))))
             }
-            if !line.note.isEmpty { text = Text("\(text)\(Text("  " + line.note).foregroundStyle(.secondary))") }
-            return text
+            c.lines = lines
+            c.ranges = ranges
+            if let manager = text.layoutManager, let container = text.textContainer {
+                manager.ensureLayout(for: container)
+                let used = manager.usedRect(for: container).width + 2 * Self.inset.width
+                let scroller = NSScroller.preferredScrollerStyle == .legacy
+                    ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+                let new = (used + scroller).rounded(.up)
+                if new != width { DispatchQueue.main.async { width = new } }
+            }
+            text.needsDisplay = true
+        }
+        if c.chosen != chosen {
+            c.chosen = chosen
+            text.needsDisplay = true
+            if let i = lines.firstIndex(where: { $0.item == chosen && $0.opens }), i < c.ranges.count {
+                text.scrollRangeToVisible(c.ranges[i])
+            }
         }
     }
 
-    private func token(_ t: ChipLine.Token) -> Text {
-        Text("\(Text(verbatim: t.name))\(Text(verbatim: "=\(t.value)").foregroundStyle(t.value != 0 ? ChipColours.on : .secondary))")
+    /// The lines as one text, each line's characters.
+    static func attributed(_ lines: [ChipLine]) -> (NSAttributedString, [NSRange]) {
+        let out = NSMutableAttributedString(), size = ChipNameText.captionSize
+        let plain: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular),
+                                                    .foregroundColor: NSColor.labelColor]
+        var ranges: [NSRange] = []
+        for (i, line) in lines.enumerated() {
+            let start = out.length
+            out.append(NSAttributedString(string: String(repeating: "  ", count: line.depth), attributes: plain))
+            for piece in line.pieces {
+                switch piece {
+                case .key(let s, let v):
+                    out.append(ChipNameText.attributed(s, size: size, bold: true, colour: v ?? 0 != 0 ? NSColor(ChipColours.on) : .labelColor))
+                case .name(let s, let v):
+                    out.append(ChipNameText.attributed(s, size: size, colour: v != 0 ? NSColor(ChipColours.on) : .labelColor))
+                case .field(let s), .mark(let s):
+                    out.append(NSAttributedString(string: s, attributes: plain))
+                }
+            }
+            if i < lines.count - 1 { out.append(NSAttributedString(string: "\n", attributes: plain)) }
+            ranges.append(NSRange(location: start, length: out.length - start))
+        }
+        return (out, ranges)
+    }
+
+    /// A line's pieces for the schematic's note: keys bold, keys and names
+    /// orange when on, the rest primary; parts' types bold, their numbers
+    /// subscripts.
+    static func styled(_ pieces: [ChipLine.Piece]) -> Text {
+        let size = ChipNameText.captionSize
+        return pieces.reduce(Text(verbatim: "")) { text, piece in
+            let next: Text = switch piece {
+            case .key(let s, let v):
+                ChipNameText.text(s, size: size, design: .monospaced, bold: true)
+                    .foregroundStyle(v ?? 0 != 0 ? ChipColours.on : Color.primary)
+            case .field(let s), .mark(let s): Text(verbatim: s).foregroundStyle(Color.primary)
+            case .name(let s, let v):
+                ChipNameText.text(s, size: size, design: .monospaced).foregroundStyle(v != 0 ? ChipColours.on : Color.primary)
+            }
+            return Text("\(text)\(next)")
+        }
+    }
+
+    /// Lines as one text, indented from the first's depth.
+    static func styled(_ lines: [ChipLine]) -> Text {
+        let base = lines.map(\.depth).min() ?? 0
+        return lines.enumerated().reduce(Text(verbatim: "")) { text, l in
+            let indent = Text(verbatim: (l.offset > 0 ? "\n" : "") + String(repeating: "  ", count: l.element.depth - base))
+            return Text("\(text)\(indent)\(styled(l.element.pieces))")
+        }
     }
 }
 
-private extension ChipLine.Role {
-    var isPart: Bool {
-        if case .part = self { return true }
-        if case .header = self { return true }
-        return false
+/// The listing's text: a click (no selection made) chooses its line; the
+/// chosen part's lines marked across the whole width.
+private final class ListingTextView: NSTextView {
+    weak var coordinator: ChipListing.Coordinator?
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        super.mouseDown(with: event) // tracks the drag, if any, to the mouse up
+        guard event.clickCount == 1, selectedRange().length == 0, let c = coordinator else { return }
+        let index = characterIndexForInsertion(at: point)
+        if let i = c.ranges.firstIndex(where: { index >= $0.location && index < NSMaxRange($0) }) ?? (c.ranges.isEmpty ? nil : c.ranges.count - 1),
+           i < c.lines.count {
+            c.choose(c.lines[i])
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let c = coordinator, let chosen = c.chosen, let manager = layoutManager, let container = textContainer {
+            NSColor.controlAccentColor.withAlphaComponent(0.25).setFill()
+            for (i, line) in c.lines.enumerated() where line.item == chosen && i < c.ranges.count {
+                let glyphs = manager.glyphRange(forCharacterRange: c.ranges[i], actualCharacterRange: nil)
+                var rect = manager.boundingRect(forGlyphRange: glyphs, in: container)
+                rect.origin.y += textContainerOrigin.y
+                rect.origin.x = bounds.minX
+                rect.size.width = bounds.width
+                rect.fill()
+            }
+        }
+        super.draw(dirtyRect)
     }
 }
 
@@ -377,6 +554,44 @@ private struct ChipLayoutKey: Hashable {
     let directions: [ChipSlot.Direction]?
 }
 
+/// How a part lies on the board: as laid out (its outputs to the right) or
+/// turned by quarters clockwise (outputs down, left, up), and maybe
+/// mirrored across the way its outputs face first (a gate's two inputs,
+/// a flip-flop's halves, the other way round).  A pin's turn is the way its
+/// wires leave it.
+struct ChipTurn: Hashable {
+    /// Quarter turns clockwise: 0 as laid out, 1 down, 2 left, 3 up.
+    var quarter = 0
+    var flipped = false
+
+    /// The size of a part `size` large, turned.
+    func size(_ size: CGSize) -> CGSize {
+        quarter % 2 == 0 ? size : CGSize(width: size.height, height: size.width)
+    }
+
+    /// From the part's own frame (as laid out, at the origin, `size`) to
+    /// its turned frame at the origin.
+    func transform(_ size: CGSize) -> CGAffineTransform {
+        var t = flipped ? CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height) : .identity
+        var s = size
+        for _ in 0 ..< quarter {
+            // (x, y) → (h - y, x): a quarter turn clockwise of a frame h high.
+            t = t.concatenating(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: s.height, ty: 0))
+            s = CGSize(width: s.height, height: s.width)
+        }
+        return t
+    }
+
+    /// A way `v` of the part's own frame, turned.
+    func apply(_ v: CGVector) -> CGVector {
+        let t = transform(.zero)
+        return CGVector(dx: t.a * v.dx + t.c * v.dy, dy: t.b * v.dx + t.d * v.dy)
+    }
+
+    /// The way right, turned: a pin's wires'.
+    var direction: CGVector { apply(CGVector(dx: 1, dy: 0)) }
+}
+
 /// One chip of a program laid out as a schematic (its nested chips as
 /// boxes): its 8 pins where the chip has them, 1-4 down the left and 8-5
 /// down the right (in by the chip table, else by how its nodes use them;
@@ -386,26 +601,28 @@ private struct ChipLayoutKey: Hashable {
 /// each column ordered by where its wires come from and go to (barycentres,
 /// a few sweeps).  The wires are the parts' outputs and the nodes: each from
 /// an end (a box's port, a pin) to a byte it writes.  An end is kept by its
-/// owner, so that a box or a pin moved takes its wires along.
+/// owner, so that a box or a pin moved takes its wires along; and the way a
+/// part is turned follows where its wires go (`turns`).
 struct ChipLayout {
-    /// Where a wire ends: a point relative to its owner (a box's frame
-    /// origin, a pin's centre: its id) and the way the wire leaves it
-    /// (+1 to the right, -1 to the left).
+    /// Where a wire ends: a point in its owner's own frame (a box as laid
+    /// out, unturned; a pin: its centre, zero) and the way the wire leaves
+    /// it there.
     struct End {
         let owner: Int
         let point: CGPoint
-        let facing: CGFloat
+        let facing: CGVector
     }
 
     struct Port {
         let point: CGPoint
-        let facing: CGFloat
+        let facing: CGVector
         /// A nested chip's pin number.
         let label: String?
     }
 
     struct Box: Identifiable {
         let part: ChipProgram.Part
+        /// Where it is laid out, unturned (its ports relative to its origin).
         var frame: CGRect
         /// Its ports, relative to the frame: inputs by the byte they read
         /// (a nested chip: its pins written here), outputs by index (a
@@ -419,7 +636,13 @@ struct ChipLayout {
         func input(_ byte: Int) -> End? { inputs.first { $0.byte == byte }.map { end($0.port) } }
         func output(_ key: Int) -> End? { outputs.first { $0.key == key }.map { end($0.port) } }
         func end(_ port: Port) -> End { End(owner: id, point: port.point, facing: port.facing) }
-        func offset(_ p: CGPoint) -> CGPoint { CGPoint(x: frame.minX + p.x, y: frame.minY + p.y) }
+
+        /// The ways it can be turned, as laid out first: a nested chip and
+        /// a NOT gate turned only, the others also mirrored.
+        var turns: [ChipTurn] {
+            let mirrored = part.kind != .chip && part.kind != .not
+            return (0 ..< 4).flatMap { q in (mirrored ? [false, true] : [false]).map { ChipTurn(quarter: q, flipped: $0) } }
+        }
     }
 
     struct Pin: Identifiable {
@@ -432,7 +655,9 @@ struct ChipLayout {
         /// Pins 1-4 on the left, 5-8 on the right, as on the chip.
         var left: Bool { number <= 4 }
         /// A wire leaves a pin into the board.
-        var end: End { End(owner: byte, point: .zero, facing: left ? 1 : -1) }
+        var end: End { End(owner: byte, point: .zero, facing: CGVector(dx: left ? 1 : -1, dy: 0)) }
+        /// As laid out: its wires leave it into the board; else any way.
+        var turns: [ChipTurn] { (0 ..< 4).map { ChipTurn(quarter: ((left ? 0 : 2) + $0) % 4) } }
     }
 
     struct Wire: Identifiable {
@@ -443,10 +668,20 @@ struct ChipLayout {
         let byte: Int
     }
 
+    /// A wire seen from one of its ends (`mine`): its other end, and how
+    /// much the way it leaves counts (from an output double).
+    struct Tie {
+        let mine: End
+        let far: End
+        let weight: CGFloat
+    }
+
     private(set) var size = CGSize(width: 200, height: 120)
     private(set) var boxes: [Box] = []
     private(set) var pins: [Pin] = []
     private(set) var wires: [Wire] = []
+    /// The wires at each box and pin, by its id.
+    private(set) var ties: [Int: [Tie]] = [:]
     /// Bytes written that are no port here (in the listing, not drawn).
     private(set) var loose = 0
 
@@ -455,9 +690,10 @@ struct ChipLayout {
     static let columnGap: CGFloat = 96
     static let rowGap: CGFloat = 26
 
-    /// Where a box (its frame's origin) or a pin (its centre) is laid out.
-    func origin(of id: Int) -> CGPoint? {
-        boxes.first { $0.id == id }?.frame.origin ?? pins.first { $0.id == id }?.point
+    /// Where a box's centre or a pin is laid out.
+    func centre(of id: Int) -> CGPoint? {
+        if let b = boxes.first(where: { $0.id == id }) { return CGPoint(x: b.frame.midX, y: b.frame.midY) }
+        return pins.first { $0.id == id }?.point
     }
 
     init(_ chip: ChipProgram, directions: [ChipSlot.Direction]?) {
@@ -635,6 +871,11 @@ struct ChipLayout {
             }
             for b in node.outputs[0] { add(from, b) }
         }
+        var ties: [Int: [Tie]] = [:]
+        for w in wires where w.from.owner != w.to.owner {
+            ties[w.from.owner, default: []].append(Tie(mine: w.from, far: w.to, weight: 2))
+            ties[w.to.owner, default: []].append(Tie(mine: w.to, far: w.from, weight: 1))
+        }
 
         let maxX = max(right, boxes.map(\.frame.maxX).max() ?? 0) + Self.margin + 14
         let maxY = ((boxes.map(\.frame.maxY) + pins.map(\.point.y)).max() ?? 100) + Self.margin + 24
@@ -642,23 +883,27 @@ struct ChipLayout {
         self.boxes = boxes
         self.pins = pins
         self.wires = wires
+        self.ties = ties
         self.loose = loose
     }
 
-    /// A part's box and ports (its frame at the origin).  A nested chip has
-    /// its 8 pins as the chip has them: 1-4 down the left, 8-5 down the right.
+    /// A part's box and ports (its frame at the origin), its inputs on the
+    /// left, its outputs on the right.  A flip-flop is twice as high as
+    /// wide, as the game's, a half (input, state, output) above the other.
+    /// A nested chip has its 8 pins as the chip has them: 1-4 down the
+    /// left, 8-5 down the right.
     private static func box(_ p: ChipProgram.Part, written: Set<Int>, read: Set<Int>) -> Box {
         func port(_ x: CGFloat, _ y: CGFloat, _ facing: CGFloat, _ label: String? = nil) -> Port {
-            Port(point: CGPoint(x: x, y: y), facing: facing, label: label)
+            Port(point: CGPoint(x: x, y: y), facing: CGVector(dx: facing, dy: 0), label: label)
         }
         switch p.kind {
         case .not:
             return Box(part: p, frame: CGRect(x: 0, y: 0, width: 44, height: 28),
                        inputs: [(p.inputs[0], port(0, 14, -1))], outputs: [(0, port(44, 14, 1))], idle: [])
         case .flipFlop:
-            return Box(part: p, frame: CGRect(x: 0, y: 0, width: 52, height: 52),
-                       inputs: [(p.inputs[0], port(0, 14, -1)), (p.inputs[1], port(0, 38, -1))],
-                       outputs: [(0, port(52, 14, 1)), (1, port(52, 38, 1))], idle: [])
+            return Box(part: p, frame: CGRect(x: 0, y: 0, width: 30, height: 56),
+                       inputs: [(p.inputs[0], port(0, 14, -1)), (p.inputs[1], port(0, 42, -1))],
+                       outputs: [(0, port(30, 14, 1)), (1, port(30, 42, 1))], idle: [])
         case .chip:
             let chip = p.nested!
             let width: CGFloat = 76, height: CGFloat = 4 * 18 + 26
@@ -682,80 +927,163 @@ struct ChipLayout {
                        outputs: [(0, port(46, 18, 1))], idle: [])
         }
     }
+
+    /// How each box is turned and each pin's wires leave it, the boxes'
+    /// centres and the pins where `places` has them (by id).  Of the turns
+    /// a box can take (`Box.turns`), the one with the fewest wires leaving
+    /// a port backwards – away from the way the port faces –, those from
+    /// its outputs counting double; then the one its wires bend least
+    /// from; a tie keeps it as laid out.  A pin likewise (`Pin.turns`).
+    /// Two rounds: first towards the centres of what is at the wires'
+    /// other ends, then towards their ports as the first round turned them.
+    func turns(at places: [Int: CGPoint]) -> [Int: ChipTurn] {
+        var boxOf: [Int: Box] = [:], pinOf: [Int: Pin] = [:]
+        for b in boxes { boxOf[b.id] = b }
+        for p in pins { pinOf[p.id] = p }
+        /// Where `end` is and the way it faces with its owner turned `turn`.
+        func port(_ end: End, _ turn: ChipTurn) -> (point: CGPoint, facing: CGVector)? {
+            guard let at = places[end.owner] else { return nil }
+            guard let box = boxOf[end.owner] else { return (at, turn.direction) }
+            let size = box.frame.size, turned = turn.size(size)
+            let p = end.point.applying(turn.transform(size))
+            return (CGPoint(x: at.x - turned.width / 2 + p.x, y: at.y - turned.height / 2 + p.y), turn.apply(end.facing))
+        }
+        func choices(_ id: Int) -> [ChipTurn] { boxOf[id]?.turns ?? pinOf[id]?.turns ?? [ChipTurn()] }
+        var turns: [Int: ChipTurn] = [:]
+        for round in 0 ..< 2 {
+            var next: [Int: ChipTurn] = [:]
+            for (id, ties) in ties {
+                let options = choices(id)
+                var best = options[0], least = CGFloat.infinity
+                for (k, turn) in options.enumerated() {
+                    var cost: CGFloat = k == 0 ? 0 : 0.001
+                    for tie in ties {
+                        guard let mine = port(tie.mine, turn) else { continue }
+                        let far = round == 0 ? places[tie.far.owner]
+                            : port(tie.far, turns[tie.far.owner] ?? choices(tie.far.owner)[0])?.point
+                        guard let far else { continue }
+                        let dx = far.x - mine.point.x, dy = far.y - mine.point.y, length = hypot(dx, dy)
+                        guard length > 1 else { continue }
+                        let cos = (mine.facing.dx * dx + mine.facing.dy * dy) / length
+                        cost += tie.weight * ((cos < -0.05 ? 4 : 0) + (1 - cos) / 2)
+                    }
+                    if cost < least {
+                        least = cost
+                        best = turn
+                    }
+                }
+                next[id] = best
+            }
+            turns = next
+        }
+        return turns
+    }
 }
 
 /// A chip's schematic (`ChipLayout`) drawn with the values of its bytes now:
 /// the wires lit by the byte they write, each gate's output by its inputs,
-/// a flip-flop's half that is on, the pins.  The part or pin under the
-/// pointer and the one chosen show their wires; a click chooses one, opens
-/// a nested chip; a drag moves one (`moves`, by id, from where the layout
-/// has it).  Fits the space it has (between half and one and a half times),
-/// then by `zoom`; scrolls if larger.
+/// a flip-flop's half that is on, the pins.  Each part turned the way its
+/// wires go (`ChipLayout.turns`), again whenever something moved.  The part
+/// or pin under the pointer and the part chosen show their wires; a click
+/// chooses a part, opens a nested chip, switches a pin of `settable`
+/// (others ignore it); a drag moves a part or a pin (`moves`, by id, from
+/// where the layout has it).  Fits the space it has (between half and one
+/// and a half times), then by `zoom`; scrolls if larger.
 private struct ChipSchematic: View {
     let slot: ChipSlot
     let layout: ChipLayout
     let zoom: Double
     let chosen: Int?
+    /// The pins a click switches (their bytes).
+    let settable: Set<Int>
     @Binding var hovered: Int?
     @Binding var moves: [Int: CGSize]
     let click: (Int?) -> Void
     /// The box or pin being dragged, and its move when the drag began.
     @State private var drag: (id: Int, from: CGSize)?
 
-    /// The layout with the moves: the boxes and pins where they are now.
+    /// The layout with the moves and the turns: the parts and pins where they are now.
     private struct Placed {
-        var boxes: [ChipLayout.Box] = []
-        var pins: [ChipLayout.Pin] = []
-        /// Each box's frame origin, each pin's centre, by id.
-        var origins: [Int: CGPoint] = [:]
-        var size = CGSize.zero
+        struct Part {
+            let box: ChipLayout.Box
+            let turn: ChipTurn
+            /// Turned, on the board.
+            let frame: CGRect
+            /// From its own frame (as laid out, at the origin) to the board.
+            let transform: CGAffineTransform
+            var id: Int { box.id }
 
-        func point(_ end: ChipLayout.End) -> CGPoint {
-            let o = origins[end.owner] ?? .zero
-            return CGPoint(x: o.x + end.point.x, y: o.y + end.point.y)
+            init(_ box: ChipLayout.Box, centre: CGPoint, turn: ChipTurn) {
+                self.box = box
+                self.turn = turn
+                let size = turn.size(box.frame.size)
+                frame = CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height)
+                transform = turn.transform(box.frame.size).concatenating(CGAffineTransform(translationX: frame.minX, y: frame.minY))
+            }
+
+            func point(_ p: CGPoint) -> CGPoint { p.applying(transform) }
         }
 
-        /// Spread over a view of `view` (in the layout's units) where it is
-        /// smaller: the pins 5-8 at its right edge, the boxes centred
-        /// between, all centred in its height.  Where larger it is as it is
-        /// (and scrolls, growing to the right and down).
-        func filling(_ view: CGSize) -> Placed {
-            let dx = max(view.width - size.width, 0), dy = max(view.height - size.height, 0) / 2
-            guard dx > 0 || dy > 0 else { return self }
-            var out = self
-            out.boxes = boxes.map { b in var b = b; b.frame = b.frame.offsetBy(dx: dx / 2, dy: dy); return b }
-            out.pins = pins.map { p in
-                var p = p
-                p.point = CGPoint(x: p.point.x + (p.left ? 0 : dx), y: p.point.y + dy)
-                return p
-            }
-            out.origins = [:]
-            for b in out.boxes { out.origins[b.id] = b.frame.origin }
-            for p in out.pins { out.origins[p.id] = p.point }
-            out.size = CGSize(width: size.width + dx, height: size.height + 2 * dy)
-            return out
+        struct Pin {
+            let pin: ChipLayout.Pin
+            let point: CGPoint
+            let facing: CGVector
+            var id: Int { pin.byte }
+        }
+
+        var parts: [Part] = []
+        var pins: [Pin] = []
+        var size = CGSize.zero
+        private var partIndex: [Int: Int] = [:], pinIndex: [Int: Int] = [:]
+
+        init(parts: [Part], pins: [Pin], size: CGSize) {
+            self.parts = parts
+            self.pins = pins
+            self.size = size
+            for (i, p) in parts.enumerated() { partIndex[p.id] = i }
+            for (i, p) in pins.enumerated() { pinIndex[p.id] = i }
+        }
+
+        func point(_ end: ChipLayout.End) -> CGPoint {
+            if let i = partIndex[end.owner] { return parts[i].point(end.point) }
+            return pinIndex[end.owner].map { pins[$0].point } ?? .zero
+        }
+
+        func facing(_ end: ChipLayout.End) -> CGVector {
+            if let i = partIndex[end.owner] { return parts[i].turn.apply(end.facing) }
+            return pinIndex[end.owner].map { pins[$0].facing } ?? end.facing
         }
     }
 
-    private func placed() -> Placed {
-        var placed = Placed()
-        placed.boxes = layout.boxes.map { b in
-            var b = b
-            if let m = moves[b.id] { b.frame = b.frame.offsetBy(dx: m.width, dy: m.height) }
-            return b
+    /// The parts and pins where they are moved to, spread over a view of
+    /// `view` (in the layout's units) where it is smaller – the pins 5-8 at
+    /// its right edge, the parts centred between, all centred in its
+    /// height; where larger as they are (and it scrolls, growing to the
+    /// right and down) –, then turned.
+    private func placed(in view: CGSize) -> Placed {
+        var places: [Int: CGPoint] = [:]
+        func moved(_ p: CGPoint, _ id: Int) -> CGPoint {
+            let m = moves[id] ?? .zero
+            return CGPoint(x: p.x + m.width, y: p.y + m.height)
         }
-        placed.pins = layout.pins.map { p in
-            var p = p
-            if let m = moves[p.id] { p.point = CGPoint(x: p.point.x + m.width, y: p.point.y + m.height) }
-            return p
-        }
-        for b in placed.boxes { placed.origins[b.id] = b.frame.origin }
-        for p in placed.pins { placed.origins[p.id] = p.point }
+        for b in layout.boxes { places[b.id] = moved(CGPoint(x: b.frame.midX, y: b.frame.midY), b.id) }
+        for p in layout.pins { places[p.id] = moved(p.point, p.id) }
+        let half = Dictionary(uniqueKeysWithValues: layout.boxes.map { ($0.id, max($0.frame.width, $0.frame.height) / 2) })
         let m = ChipLayout.margin
-        placed.size = CGSize(
-            width: max(layout.size.width, (placed.boxes.map(\.frame.maxX) + placed.pins.map(\.point.x)).max().map { $0 + m + 14 } ?? 0),
-            height: max(layout.size.height, (placed.boxes.map(\.frame.maxY) + placed.pins.map(\.point.y)).max().map { $0 + m + 24 } ?? 0))
-        return placed
+        let ends = places.map { id, p in CGPoint(x: p.x + (half[id] ?? 0), y: p.y + (half[id] ?? 0)) }
+        var size = CGSize(width: max(layout.size.width, (ends.map(\.x).max() ?? 0) + m + 14),
+                          height: max(layout.size.height, (ends.map(\.y).max() ?? 0) + m + 24))
+        let dx = max(view.width - size.width, 0), dy = max(view.height - size.height, 0) / 2
+        if dx > 0 || dy > 0 {
+            for b in layout.boxes { places[b.id]!.x += dx / 2; places[b.id]!.y += dy }
+            for p in layout.pins { places[p.id]!.x += p.left ? 0 : dx; places[p.id]!.y += dy }
+            size = CGSize(width: size.width + dx, height: size.height + 2 * dy)
+        }
+        let turns = layout.turns(at: places)
+        return Placed(parts: layout.boxes.map { Placed.Part($0, centre: places[$0.id]!, turn: turns[$0.id] ?? ChipTurn()) },
+                      pins: layout.pins.map { Placed.Pin(pin: $0, point: places[$0.id]!,
+                                                         facing: (turns[$0.id] ?? $0.turns[0]).direction) },
+                      size: size)
     }
 
     var body: some View {
@@ -763,8 +1091,7 @@ private struct ChipSchematic: View {
             let fit = min(geo.size.width / layout.size.width, geo.size.height / layout.size.height)
             let scale = min(max(fit, 0.5), 1.5) * zoom
             // A point short of the view, so that rounding brings no scroller.
-            let placed = placed().filling(CGSize(width: max(geo.size.width - 1, 0) / scale,
-                                                 height: max(geo.size.height - 1, 0) / scale))
+            let placed = placed(in: CGSize(width: max(geo.size.width - 1, 0) / scale, height: max(geo.size.height - 1, 0) / scale))
             ScrollView([.horizontal, .vertical]) {
                 Canvas { ctx, _ in
                     ctx.scaleBy(x: scale, y: scale)
@@ -791,22 +1118,22 @@ private struct ChipSchematic: View {
         .background(ChipColours.board)
     }
 
-    /// The pin or box at `p` (in the view's points).
+    /// The pin or part at `p` (in the view's points).
     private func item(at p: CGPoint, scale: CGFloat, _ placed: Placed) -> Int? {
         let q = CGPoint(x: p.x / scale, y: p.y / scale)
         if let pin = placed.pins.first(where: { hypot($0.point.x - q.x, $0.point.y - q.y) <= 12 }) { return pin.id }
-        return placed.boxes.first { $0.frame.insetBy(dx: -4, dy: -4).contains(q) }?.id
+        return placed.parts.first { $0.frame.insetBy(dx: -4, dy: -4).contains(q) }?.id
     }
 
-    /// Moves the box or pin the drag began on, no further up or left than the board's edge.
+    /// Moves the part or pin the drag began on, no further up or left than the board's edge.
     private func move(_ g: DragGesture.Value, scale: CGFloat, _ placed: Placed) {
         if drag == nil {
             guard let id = item(at: g.startLocation, scale: scale, placed) else { return }
             drag = (id, moves[id] ?? .zero)
             hovered = id
         }
-        guard let drag, let base = layout.origin(of: drag.id) else { return }
-        let low: CGFloat = layout.pins.contains { $0.id == drag.id } ? 12 : 4
+        guard let drag, let base = layout.centre(of: drag.id) else { return }
+        let low = layout.boxes.first { $0.id == drag.id }.map { 4 + max($0.frame.width, $0.frame.height) / 2 } ?? 12
         moves[drag.id] = CGSize(width: max(drag.from.width + g.translation.width / scale, low - base.x),
                                 height: max(drag.from.height + g.translation.height / scale, low - base.y))
     }
@@ -819,13 +1146,13 @@ private struct ChipSchematic: View {
             let on = slot.value(w.byte) != 0
             let colour = lit(w) ? (on ? ChipColours.on : Color.accentColor) : ChipColours.of(slot.value(w.byte))
             let to = placed.point(w.to)
-            ctx.stroke(path(from: placed.point(w.from), w.from.facing, to: to, w.to.facing),
+            ctx.stroke(path(from: placed.point(w.from), placed.facing(w.from), to: to, placed.facing(w.to)),
                        with: .color(colour.opacity(focus == nil || lit(w) ? 1 : 0.55)),
                        style: StrokeStyle(lineWidth: lit(w) ? 2.4 : on ? 1.8 : 1.2, lineCap: .round))
             ctx.fill(Path(ellipseIn: CGRect(x: to.x - 2, y: to.y - 2, width: 4, height: 4)), with: .color(colour))
         }
-        for b in placed.boxes { draw(b, &ctx, focused: b.id == focus, chosen: b.id == chosen) }
-        for pin in placed.pins { draw(pin, &ctx, focused: pin.id == focus, chosen: pin.id == chosen) }
+        for p in placed.parts { draw(p, &ctx, focused: p.id == focus, chosen: p.id == chosen) }
+        for pin in placed.pins { draw(pin, &ctx, focused: pin.id == focus, settable: settable.contains(pin.id)) }
         if layout.loose > 0 {
             ctx.draw(Text("\(layout.loose) wires to bytes not drawn (see the listing)").font(.caption2).foregroundStyle(ChipColours.label),
                      at: CGPoint(x: 8, y: 6), anchor: .topLeading)
@@ -834,88 +1161,99 @@ private struct ChipSchematic: View {
 
     private func order(_ w: ChipLayout.Wire, _ lit: Bool) -> Int { lit ? 2 : slot.value(w.byte) }
 
-    /// A wire leaving `from` the way it faces and coming into `to` from the
-    /// way that faces; round below both if each is behind the other.
-    private func path(from: CGPoint, _ out: CGFloat, to: CGPoint, _ into: CGFloat) -> Path {
+    /// A wire leaving `from` the way `out` and coming into `to` from the way
+    /// `into` (the way that end faces); round the side – below ends facing
+    /// sideways, right of ends facing up or down – if each faces away from
+    /// the other.
+    private func path(from: CGPoint, _ out: CGVector, to: CGPoint, _ into: CGVector) -> Path {
+        func step(_ p: CGPoint, _ v: CGVector, _ k: CGFloat) -> CGPoint { CGPoint(x: p.x + v.dx * k, y: p.y + v.dy * k) }
+        let delta = CGVector(dx: to.x - from.x, dy: to.y - from.y)
+        let ahead = out.dx * delta.dx + out.dy * delta.dy, behind = into.dx * delta.dx + into.dy * delta.dy
         var p = Path()
         p.move(to: from)
-        if out == -into && out * (to.x - from.x) <= 4 {
-            let low = max(from.y, to.y) + 30
-            p.addCurve(to: CGPoint(x: from.x + out * 18, y: low), control1: CGPoint(x: from.x + out * 30, y: from.y),
-                       control2: CGPoint(x: from.x + out * 30, y: low))
-            p.addLine(to: CGPoint(x: to.x + into * 18, y: low))
-            p.addCurve(to: to, control1: CGPoint(x: to.x + into * 30, y: low), control2: CGPoint(x: to.x + into * 30, y: to.y))
+        if abs(out.dx + into.dx) < 0.01 && abs(out.dy + into.dy) < 0.01 && ahead <= 4 {
+            let sideways = abs(out.dx) > 0.5
+            let level = sideways ? max(from.y, to.y) + 30 : max(from.x, to.x) + 30
+            func round(_ q: CGPoint) -> CGPoint { sideways ? CGPoint(x: q.x, y: level) : CGPoint(x: level, y: q.y) }
+            let a = step(from, out, 30), b = step(to, into, 30)
+            p.addCurve(to: round(step(from, out, 18)), control1: a, control2: round(a))
+            p.addLine(to: round(step(to, into, 18)))
+            p.addCurve(to: to, control1: round(b), control2: b)
         } else {
-            let d = max(24, abs(to.x - from.x) / 2)
-            p.addCurve(to: to, control1: CGPoint(x: from.x + out * d, y: from.y), control2: CGPoint(x: to.x + into * d, y: to.y))
+            p.addCurve(to: to, control1: step(from, out, max(24, abs(ahead) / 2)), control2: step(to, into, max(24, abs(behind) / 2)))
         }
         return p
     }
 
-    private func draw(_ b: ChipLayout.Box, _ ctx: inout GraphicsContext, focused: Bool, chosen: Bool) {
-        let r = b.frame, part = b.part
+    /// A part, drawn in its own frame turned onto the board; its texts upright.
+    private func draw(_ placed: Placed.Part, _ ctx: inout GraphicsContext, focused: Bool, chosen: Bool) {
+        let b = placed.box, part = b.part, r = CGRect(origin: .zero, size: b.frame.size), frame = placed.frame
         let outline = chosen ? Color.accentColor : focused ? Color.white : ChipColours.line
         let width: CGFloat = chosen || focused ? 2 : 1.2
+        var own = ctx
+        own.concatenate(placed.transform)
         func v(_ k: Int) -> Int { slot.value(part.inputs[k]) }
         switch part.kind {
         case .chip:
             let body = Path(roundedRect: r, cornerRadius: 4)
-            ctx.fill(body, with: .color(ChipColours.body))
-            ctx.stroke(body, with: .color(outline), lineWidth: width)
+            own.fill(body, with: .color(ChipColours.body))
+            own.stroke(body, with: .color(outline), lineWidth: width)
             var notch = Path()
             notch.addArc(center: CGPoint(x: r.midX, y: r.minY), radius: 6, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
-            ctx.stroke(notch, with: .color(outline), lineWidth: 1)
-            ctx.draw(Text(part.name).font(.caption.bold()).foregroundStyle(ChipColours.line), at: CGPoint(x: r.midX, y: r.minY + 12))
+            own.stroke(notch, with: .color(outline), lineWidth: 1)
+            ctx.draw(ChipNameText.text(part.name, size: ChipNameText.captionSize, bold: true).foregroundStyle(ChipColours.line), at: CGPoint(x: frame.midX, y: frame.midY))
             let used = b.inputs.map { ($0.byte, $0.port, true) } + b.outputs.map { ($0.key, $0.port, true) }
             for (byte, port, wired) in used + b.idle.map({ ($0.byte, $0.port, false) }) {
-                let p = b.offset(port.point)
+                let p = port.point
                 let colour = wired ? ChipColours.of(slot.value(byte)) : Color(white: 0.4).opacity(0.5)
-                ctx.fill(Path(CGRect(x: port.facing < 0 ? p.x - 1 : p.x - 5, y: p.y - 3, width: 6, height: 6)), with: .color(colour))
+                own.fill(Path(CGRect(x: port.facing.dx < 0 ? p.x - 1 : p.x - 5, y: p.y - 3, width: 6, height: 6)), with: .color(colour))
                 if let label = port.label {
                     ctx.draw(Text(label).font(.system(size: 9).monospaced()).foregroundStyle(ChipColours.label.opacity(wired ? 1 : 0.5)),
-                             at: CGPoint(x: p.x - port.facing * 11, y: p.y))
+                             at: placed.point(CGPoint(x: p.x - port.facing.dx * 11, y: p.y)))
                 }
             }
         case .flipFlop:
             let body = Path(roundedRect: r, cornerRadius: 3)
-            ctx.fill(body, with: .color(ChipColours.body))
+            own.fill(body, with: .color(ChipColours.body))
             for (k, s) in part.state.enumerated() where slot.value(s) != 0 {
                 let half = CGRect(x: r.minX, y: r.minY + CGFloat(k) * r.height / 2, width: r.width, height: r.height / 2)
-                ctx.fill(Path(roundedRect: half.insetBy(dx: 2, dy: 2), cornerRadius: 2), with: .color(ChipColours.on.opacity(0.45)))
+                own.fill(Path(roundedRect: half.insetBy(dx: 2, dy: 2), cornerRadius: 2), with: .color(ChipColours.on.opacity(0.45)))
             }
-            ctx.stroke(body, with: .color(outline), lineWidth: width)
+            own.stroke(body, with: .color(outline), lineWidth: width)
             var middle = Path()
             middle.move(to: CGPoint(x: r.minX, y: r.midY))
             middle.addLine(to: CGPoint(x: r.maxX, y: r.midY))
-            ctx.stroke(middle, with: .color(outline.opacity(0.6)), lineWidth: 0.8)
-            ctx.draw(Text("FF").font(.caption2.bold()).foregroundStyle(ChipColours.line), at: CGPoint(x: r.midX, y: r.midY))
+            own.stroke(middle, with: .color(outline.opacity(0.6)), lineWidth: 0.8)
+            ctx.draw(Text("FF").font(.caption2.bold()).foregroundStyle(ChipColours.line), at: CGPoint(x: frame.midX, y: frame.midY))
             for (k, output) in b.outputs.enumerated() {
-                stub(b.offset(output.port.point), value: slot.value(part.state[k]), &ctx)
+                stub(output.port.point, value: slot.value(part.state[k]), &own)
             }
         default:
-            let out: Int
-            switch part.kind {
-            case .and: out = v(0) & v(1)
-            case .or: out = v(0) | v(1)
-            case .xor: out = v(0) ^ v(1)
-            default: out = 1 - v(0)
-            }
+            let out = slot.output(of: part)
             let shape = gate(part.kind, in: r)
-            ctx.fill(shape, with: .color(out != 0 ? ChipColours.on.opacity(0.3) : ChipColours.body))
-            ctx.stroke(shape, with: .color(outline), lineWidth: width)
+            own.fill(shape, with: .color(out != 0 ? ChipColours.on.opacity(0.3) : ChipColours.body))
+            own.stroke(shape, with: .color(outline), lineWidth: width)
             if part.kind == .xor {
                 var extra = Path()
                 extra.move(to: CGPoint(x: r.minX - 5, y: r.minY))
                 extra.addQuadCurve(to: CGPoint(x: r.minX - 5, y: r.maxY), control: CGPoint(x: r.minX + 6, y: r.midY))
-                ctx.stroke(extra, with: .color(outline), lineWidth: width)
+                own.stroke(extra, with: .color(outline), lineWidth: width)
             }
-            if let output = b.outputs.first { stub(b.offset(output.port.point), value: out, &ctx) }
+            if let output = b.outputs.first { stub(output.port.point, value: out, &own) }
         }
         for (k, input) in b.inputs.enumerated() where part.kind != .chip {
-            let p = b.offset(input.port.point)
-            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(ChipColours.of(v(k))))
+            let p = input.port.point
+            own.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(ChipColours.of(v(k))))
         }
-        ctx.draw(Text(part.name).font(.system(size: 9)).foregroundStyle(ChipColours.label), at: CGPoint(x: r.midX, y: r.maxY + 3), anchor: .top)
+        if part.kind != .chip {
+            // Its name on a side without ports: below, or right of it turned a quarter.
+            let label = ChipNameText.text(part.name, size: 9).foregroundStyle(ChipColours.label)
+            if placed.turn.quarter % 2 == 0 {
+                ctx.draw(label, at: CGPoint(x: frame.midX, y: frame.maxY + 3), anchor: .top)
+            } else {
+                ctx.draw(label, at: CGPoint(x: frame.maxX + 4, y: frame.midY), anchor: .leading)
+            }
+        }
     }
 
     /// A dot at an output in its value's colour.
@@ -951,17 +1289,22 @@ private struct ChipSchematic: View {
     }
 
     /// A pin: its number in a circle in its value's colour (faint if
-    /// unused), in or out below.
-    private func draw(_ pin: ChipLayout.Pin, _ ctx: inout GraphicsContext, focused: Bool, chosen: Bool) {
-        let p = pin.point, value = slot.value(pin.byte), used = pin.input != nil
+    /// unused), in or out below; one a click switches (`settable`) with a
+    /// dashed ring around.
+    private func draw(_ placed: Placed.Pin, _ ctx: inout GraphicsContext, focused: Bool, settable: Bool) {
+        let pin = placed.pin, p = placed.point, value = slot.value(pin.byte), used = pin.input != nil
         let circle = Path(ellipseIn: CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18))
-        let outline = chosen ? Color.accentColor : focused ? Color.white : ChipColours.line
+        let outline = focused ? Color.white : ChipColours.line
         ctx.opacity = used ? 1 : 0.4
         ctx.fill(circle, with: .color(value != 0 ? ChipColours.on : ChipColours.body))
-        ctx.stroke(circle, with: .color(outline), lineWidth: chosen || focused ? 2 : 1.2)
+        ctx.stroke(circle, with: .color(outline), lineWidth: focused ? 2 : 1.2)
+        if settable {
+            ctx.stroke(Path(ellipseIn: CGRect(x: p.x - 12.5, y: p.y - 12.5, width: 25, height: 25)),
+                       with: .color(focused ? Color.white : ChipColours.label), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5]))
+        }
         ctx.draw(Text("\(pin.number)").font(.caption2.bold().monospaced()).foregroundStyle(value != 0 ? .black : ChipColours.line), at: p)
         ctx.draw(Text(pin.input.map { $0 ? "in" : "out" } ?? "unused").font(.system(size: 9)).foregroundStyle(ChipColours.label),
-                 at: CGPoint(x: p.x, y: p.y + 12), anchor: .top)
+                 at: CGPoint(x: p.x, y: p.y + (settable ? 14 : 12)), anchor: .top)
         ctx.opacity = 1
     }
 }

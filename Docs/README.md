@@ -440,8 +440,10 @@ Zoom ▸ Fit, 1×–5× (1×–5× is 280x192 points times that; Fit as large as
 window so the room fills its space exactly, the panels shown keeping their
 size, or, when the screen has no room for that, fills the screen and
 switches to Fit; resizing the window by hand, or a panel leaving the room
-less space than the zoom needs, switches to Fit too:
-`WindowSizer`), then the panels Sidebar and Details (⌘1–2); Machine – Play (⇧⌘P),
+less space than the zoom needs, switches to Fit too; only a zoom chosen
+or a resize by hand is kept, with Fit also the room's size then, and at
+launch, the game alone, the window is sized for it, not as it was with the
+panels: `WindowSizer`, `ViewerModel.keptRoom`), then the panels Sidebar and Details (⌘1–2); Machine – Play (⇧⌘P),
 Pause/Run (⌘P), Step Tick (⌘T), Restart World or, in the game's world, New Game (⌘R), Sound ▸ Enable Sound
 and Volume (a slider, `VolumeMenuItem`, as Apple2Emu's; the volume kept, half
 by default as Apple2Kit's), and giving the game the mouse (as ⌘ alone does).

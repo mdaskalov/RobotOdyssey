@@ -340,4 +340,17 @@ nonisolated final class Levels20Symbols: GameSymbols, ToolSymbols, @unchecked Se
 
     /// CHIPS_EVAL's chip, 7 down to 0.
     let chipIndex = Byte(0xF56A)
+
+    /// Each tick after the chips (CHIPS_EVAL's JSR at $F59F; the world's
+    /// code's at $090C): the values between the chips' pin bytes and their
+    /// wires, for each chip object and pin (CHIP_PIN_BASE).  An input pin
+    /// (chip table 1) whose wire goes to an object but a chip takes that
+    /// object's colour as its byte ($8389: colour → 0/1); one with no wire
+    /// (CHIP_PIN_OBJECTS 0) keeps its byte.  An output pin's byte goes to
+    /// the wire's other end, a chip's pin byte at once ($F526).
+    let chipPinsUpdate = Routine(0xF44D)
+
+    /// Per chip object ($E7-$EE): its first entry in CHIP_PIN_OBJECTS and
+    /// in the chip table, 8n.
+    let chipPinBase = Table(0x8370)
 }

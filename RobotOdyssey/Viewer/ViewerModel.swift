@@ -101,6 +101,26 @@ final class ViewerModel {
     func wipeChip() {
         loop?.loop.wipeChip = lastSelectedChip
     }
+
+    /// The chips shown of `world` are the running game's (`contents` live,
+    /// the loop running there, not the loader): a pin of theirs can be set
+    /// (`setChipPin`).
+    func runsChips(_ world: World) -> Bool {
+        guard let running = loop, running.world == world.id, !running.loop.inLoader else { return false }
+        return contents(world).live
+    }
+
+    /// Sets chip `chip`'s (0-7) pin byte `index` (stored order: pins 1-4,
+    /// then 8-5) on or off in the running game, shown at once
+    /// (`GameLoop.setChipByte`).  Meant for an input pin with no wire: one
+    /// with a wire gets its value again next tick.
+    func setChipPin(_ chip: Int, index: Int, on: Bool, in world: World) {
+        guard runsChips(world), let running = loop, (0 ..< ChipSlot.count).contains(chip), (0 ..< 8).contains(index),
+              let map = world.symbols as? any ChipSymbols else { return }
+        running.loop.setChipByte(chip, index, to: on ? 1 : 0, pages: map.chipPages.address)
+        contentsSource = nil                        // the room's contents read again
+        showLive()
+    }
     /// How the Apple's pixels are coloured (the toolbar's Display), kept.
     var mode = UserDefaults.standard.string(forKey: "displayMode").flatMap(Screen.Style.init(rawValue:)) ?? .color {
         didSet {
@@ -113,9 +133,26 @@ final class ViewerModel {
     var showGrid = false
     /// The room's size (View ▸ Zoom): 1…5 times the Apple's 280x192 in
     /// points; 0 (Fit) as large as the canvas's space allows (`RoomCanvas`).
-    var zoom = UserDefaults.standard.integer(forKey: "zoom") {
-        didSet { UserDefaults.standard.set(zoom, forKey: "zoom") }
+    /// Kept only as chosen (`chooseZoom`, `sizedByHand`): Fit for want of
+    /// space (a panel shown, the screen) is not, the next launch has the zoom.
+    var zoom = UserDefaults.standard.integer(forKey: "zoom")
+    /// With Fit, the room's size as last set by hand (the window resized, the
+    /// details' handle, Fit chosen), kept: the next launch sizes the window
+    /// for it, the game alone, whatever panels were shown (`WindowSizer`).
+    /// Panels shown or hidden leave it as it is.
+    var keptRoom: CGSize? {
+        get {
+            let w = UserDefaults.standard.double(forKey: "roomWidth"), h = UserDefaults.standard.double(forKey: "roomHeight")
+            return w > 0 && h > 0 ? CGSize(width: w, height: h) : nil
+        }
+        set {
+            UserDefaults.standard.set(newValue?.width ?? 0, forKey: "roomWidth")
+            UserDefaults.standard.set(newValue?.height ?? 0, forKey: "roomHeight")
+        }
     }
+    /// The canvas's sizes since the last resize by hand are the room's to keep
+    /// (`keptRoom`); a panel shown or hidden, a zoom chosen end that.
+    @ObservationIgnored private var keepsRoom = false
     /// Counts the times the window is to be sized for the zoom: a zoom chosen
     /// from the menu (`chooseZoom`, the same one again too), or with a zoom a
     /// panel shown or hidden.  On the Mac `WindowSizer` sizes it.
@@ -127,14 +164,23 @@ final class ViewerModel {
     /// The space the canvas has in the window (the Mac's `WorldView`).  Too
     /// small for the zoom (the window made smaller) the zoom becomes Fit.
     @ObservationIgnored var canvasSpace = CGSize.zero {
-        didSet { checkZoom() }
+        didSet {
+            checkZoom()
+            if keepsRoom && !sizingWindow { keepRoom() }
+        }
     }
     /// The space of the canvas and the details below it (the Mac's
     /// `WorldView`), for the window's size at a zoom.
     @ObservationIgnored var viewSpace = CGSize.zero
     /// The window is being sized for the zoom (`WindowSizer`): its sizes on
-    /// the way leave the zoom as it is.
+    /// the way leave the zoom as it is.  On the Mac true from the start
+    /// until the window is sized at launch (`sizeWindowAtLaunch`): macOS
+    /// restoring the window's frame is no resize by hand.
+    #if os(macOS)
+    @ObservationIgnored var sizingWindow = true
+    #else
     @ObservationIgnored var sizingWindow = false
+    #endif
     /// The details' height: with Fit as set by their handle; with a zoom the
     /// space the room leaves them, kept for when they are shown again.
     var detailsHeight = UserDefaults.standard.object(forKey: "worldHeight") as? Double ?? 320 {
@@ -154,17 +200,38 @@ final class ViewerModel {
         zoom = 0
     }
 
-    /// View ▸ Zoom: `zoom` set, the window sized to it.
+    /// View ▸ Zoom: `zoom` set and kept, the window sized to it; Fit keeps
+    /// the room's size now.
     func chooseZoom(_ zoom: Int) {
         self.zoom = zoom
+        UserDefaults.standard.set(zoom, forKey: "zoom")
+        keepsRoom = false
+        if zoom == 0 { keepRoom() }
         sizeWindow(growingDetails: false)
+    }
+
+    /// The window resized by hand, or the details' handle dragged: the zoom
+    /// Fit, kept, and the room's size from now on too (`keptRoom`).
+    func sizedByHand() {
+        zoom = 0
+        UserDefaults.standard.set(0, forKey: "zoom")
+        keepsRoom = true
+        keepRoom()
+    }
+
+    /// With Fit, the room's size in the canvas's space now kept (`keptRoom`).
+    private func keepRoom() {
+        guard zoom == 0, canvasSpace.width > 0, canvasSpace.height > 0 else { return }
+        let fit = min(canvasSpace.width / 280, canvasSpace.height / 192)
+        keptRoom = CGSize(width: (280 * fit).rounded(), height: (192 * fit).rounded())
     }
 
     /// At launch, with a zoom kept from before, the window sized for it (the
     /// game alone): the window as macOS restored it or its default size
-    /// would not be the room's.  With Fit the window keeps its height and
-    /// takes the room's width at it (`fitsWindow`): restored as it was with
-    /// the sidebar shown it would be wider than the room.
+    /// would not be the room's.  With Fit the window is sized for the room's
+    /// kept size (`keptRoom`), or without one keeps its height and takes the
+    /// room's width at it (`fitsWindow`): restored as it was with a panel
+    /// shown it would be larger than the room.
     func sizeWindowAtLaunch() {
         if zoom == 0 {
             fitsWindow = true
@@ -195,13 +262,17 @@ final class ViewerModel {
     var showSidebar = false {
         didSet {
             showLive()
-            if showSidebar != oldValue { sizeWindow(growingDetails: false) }
+            guard showSidebar != oldValue else { return }
+            keepsRoom = false
+            sizeWindow(growingDetails: false)
         }
     }
     var showDetails = false {
         didSet {
             showLive()
-            if showDetails != oldValue { sizeWindow(growingDetails: showDetails) }
+            guard showDetails != oldValue else { return }
+            keepsRoom = false
+            sizeWindow(growingDetails: showDetails)
         }
     }
     /// What the details below the canvas show, kept.

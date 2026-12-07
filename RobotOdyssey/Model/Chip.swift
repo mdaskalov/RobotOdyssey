@@ -103,7 +103,8 @@ nonisolated enum ChipError: Error, CustomStringConvertible {
 /// Reads a chip's program and names its bytes.
 nonisolated struct ChipParser {
     let bytes: [UInt8]
-    /// What each byte is: "pin3", "Chip1.pin5", "AND2.in0", "FF1.state1".
+    /// What each byte is: "pin3", "Chip1.pin5", "AND2.in1", "NOT1.in", "FF1.state2";
+    /// a part's inputs and a flip-flop's halves counted from 1.
     private(set) var names: [Int: String] = [:]
     private var counts: [ChipProgram.Kind: Int] = [:]
 
@@ -182,8 +183,8 @@ nonisolated struct ChipParser {
             case .flipFlop:
                 let inputs = [at + 1, at + 2], state = [at + 3, at + 4]
                 _ = try byte(at + 4)
-                for (i, b) in inputs.enumerated() { self.name(b, "\(partName).in\(i)") }
-                for (i, b) in state.enumerated() { self.name(b, "\(partName).state\(i)") }
+                for (i, b) in inputs.enumerated() { self.name(b, "\(partName).in\(i + 1)") }
+                for (i, b) in state.enumerated() { self.name(b, "\(partName).state\(i + 1)") }
                 let (out0, end0) = try addresses(at: at + 5, base: start)
                 let (out1, end1) = try addresses(at: end0, base: start)
                 parts.append(.init(id: id, kind: kind, name: partName, inputs: inputs, state: state,
@@ -192,7 +193,7 @@ nonisolated struct ChipParser {
             default:
                 let inputs = kind == .not ? [at + 1] : [at + 1, at + 2]
                 _ = try byte(inputs.last!)
-                for (i, b) in inputs.enumerated() { self.name(b, "\(partName).in\(i)") }
+                for (i, b) in inputs.enumerated() { self.name(b, "\(partName).in" + (kind == .not ? "" : "\(i + 1)")) }
                 let (outs, end) = try addresses(at: inputs.last! + 1, base: start)
                 parts.append(.init(id: id, kind: kind, name: partName, inputs: inputs, state: [], outputs: [outs], nested: nil))
                 at = end
@@ -221,6 +222,10 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
     let bytes: [UInt8]
     /// By stored index (pins 1-4, 8-5); all unused: not known (the table zero).
     let directions: [Direction]
+    /// By stored index: a wire on the chip object's pin (CHIP_PIN_OBJECTS);
+    /// all false for the prototype.  An input pin without one keeps the
+    /// byte written to it (CHIP_PINS_UPDATE).
+    let wired: [Bool]
     let program: ChipProgram?
     let names: [Int: String]
     let error: ChipError?
@@ -240,12 +245,14 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
     /// What the byte at `offset` is, else its offset.
     func name(_ offset: Int) -> String { names[offset] ?? String(format: "+$%03X", offset) }
 
-    /// A chip's bytes and directions; `failure`: no program, that error.
-    init(id: Int, address: Int, bytes: [UInt8], directions: [UInt8], failure: ChipError? = nil) {
+    /// A chip's bytes, directions and wires; `failure`: no program, that error.
+    init(id: Int, address: Int, bytes: [UInt8], directions: [UInt8], wired: [Bool] = Array(repeating: false, count: 8),
+         failure: ChipError? = nil) {
         self.id = id
         self.address = address
         self.bytes = bytes
         self.directions = directions.map { Direction(rawValue: $0) ?? .unused }
+        self.wired = wired
         if let failure {
             (program, names, error) = (nil, [:], failure)
         } else {
@@ -277,8 +284,10 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
     static func all(in world: World) -> [ChipSlot]? {
         guard let map = world.symbols as? any ChipSymbols else { return nil }
         let pages = map.chipPages.address, table = GameSymbols.address(\.chipPins)
+        let pinBase = map.chipPinBase.address, pinObjects = map.chipPinObjects.address
         return (0 ..< count).map { n in
             let address = Int(world.mem[pages + n]) << 8
+            let wires = pinObjects + Int(world.mem[pinBase + firstObject + n])
             let bytes: [UInt8]
             switch address {
             case 0xD000 ... 0xDC00: bytes = Array(world.bank1[address - 0xD000 ..< address - 0xD000 + size])
@@ -286,7 +295,8 @@ nonisolated struct ChipSlot: Identifiable, Sendable {
             default: bytes = []
             }
             return ChipSlot(id: n, address: address, bytes: bytes,
-                            directions: Array(world.mem[table + 8 * n ..< table + 8 * n + 8]))
+                            directions: Array(world.mem[table + 8 * n ..< table + 8 * n + 8]),
+                            wired: (0 ..< 8).map { world.mem[wires + $0] != 0 })
         }
     }
 }
@@ -307,81 +317,244 @@ nonisolated private final class PrototypeCache: @unchecked Sendable {
     }
 }
 
-/// A line of a chip's listing (`ChipSlot.listing`), as the disassembler
-/// prints it: a part with its inputs and outputs, each a byte with its value.
+/// A line of a chip's description (`ChipSlot.listing`): JSON-like, in
+/// pieces each shown its way (a name lit by its byte's value).
 nonisolated struct ChipLine: Identifiable, Sendable {
-    struct Token: Hashable, Sendable {
-        let offset: Int
-        let name: String
-        let value: Int
-    }
+    enum Piece: Hashable, Sendable {
+        /// An entry's key: a part's name, a pin ("in1", "out3"), lit by its
+        /// value (a part's output, a flip-flop's half 1); the chip's title,
+        /// a nested chip's name, "wiring": nil.
+        case key(String, Int?)
+        /// A port: "in1", "in", "out", "out2".
+        case field(String)
+        /// Braces, commas, colons.
+        case mark(String)
+        /// What writes a byte or where it goes, by name, lit by the byte's value.
+        case name(String, Int)
 
-    enum Role: Sendable {
-        case header, pin(ChipSlot.Direction?), part, end
+        var text: String {
+            switch self {
+            case .key(let s, _), .field(let s), .mark(let s), .name(let s, _): s
+            }
+        }
     }
 
     let id: Int
-    /// How deep in nested chips.
     let depth: Int
-    let role: Role
-    /// The part's (pins: PIN; a nested chip's header: its name).
-    let partID: Int?
-    let operation: String
-    let inputs: [Token]
-    let outputs: [[Token]]
-    let note: String
+    /// What it is about: a part (its id; every line of its entry, a nested
+    /// chip's opening and closing lines) or a pin (its byte); nil: the
+    /// braces around, "wiring".
+    let item: Int?
+    /// It is `item`'s first line.
+    let opens: Bool
+    /// The entries (parts' ids, pins' bytes) whose note in the schematic
+    /// shows it: a part's lines, a nested chip's head with its pins.
+    let notes: [Int]
+    var pieces: [Piece]
 
-    /// The line as Data/ro_chip_disasm.py prints it (`.` for its `_`).
-    var text: String {
-        let indent = String(repeating: "    ", count: depth)
-        switch role {
-        case .header: return indent + operation + " {"
-        case .end: return indent + "}"
-        default: break
-        }
-        var s = operation.padding(toLength: 10, withPad: " ", startingAt: 0) + " "
-            + inputs.map { "\($0.name)<\($0.value)>" }.joined(separator: " ")
-        if !outputs.isEmpty {
-            s += " => " + outputs.map { "[" + $0.map { "\($0.name)<\($0.value)>" }.joined(separator: ", ") + "]" }
-                .joined(separator: " ")
-        }
-        return indent + s + (note.isEmpty ? "" : " " + note)
+    /// The line as plain text, indented.
+    var text: String { String(repeating: "  ", count: depth) + pieces.map(\.text).joined() }
+}
+
+nonisolated extension Array where Element == ChipLine {
+    /// The lines of each entry's note in the schematic (`ChipLine.notes`).
+    var notes: [Int: [ChipLine]] {
+        var out: [Int: [ChipLine]] = [:]
+        for line in self { for id in line.notes { out[id, default: []].append(line) } }
+        return out
     }
 }
 
 nonisolated extension ChipSlot {
-    func token(_ offset: Int) -> ChipLine.Token { .init(offset: offset, name: name(offset), value: value(offset)) }
+    /// A part's output now, by its inputs' values; a flip-flop's half 1.
+    func output(of part: ChipProgram.Part) -> Int {
+        let v = part.inputs.map(value)
+        switch part.kind {
+        case .and: return v[0] & v[1]
+        case .or: return v[0] | v[1]
+        case .xor: return v[0] ^ v[1]
+        case .not: return 1 - v[0]
+        case .flipFlop: return value(part.state[0])
+        default: return 0
+        }
+    }
 
-    /// The program as the disassembler lists it: the pins (with their
-    /// directions, if the chip table has them), then each part in the order
-    /// run, a nested chip's inside braces.
+    /// The program described, JSON-like, a nested chip the same way as the
+    /// chip around it:
+    ///
+    ///     Chip 1: {
+    ///       wiring: {
+    ///         in1
+    ///         out3
+    ///       }
+    ///       AND1: {
+    ///         in1: in1
+    ///         in2: FF1.out2
+    ///         out: Chip1.in1
+    ///       }
+    ///       FF1: {
+    ///         in1: in1
+    ///         out1: out3
+    ///         out2: AND1.in2
+    ///       }
+    ///       Chip1: {
+    ///         wiring: {
+    ///           in1: AND1
+    ///           …
+    ///
+    /// First the wiring, the chip seen from outside: the pins used, each a
+    /// key that says its direction and number (in or out by the chip
+    /// table, else by how they are used), lit by its
+    /// value; a nested chip's with what connects it outside (an input: what
+    /// writes it, an output: where it goes), the top chip's alone (its
+    /// wires are the room's).  Then the parts in the order run, each name
+    /// lit by its output (a flip-flop's by half 1), a line for each input
+    /// by what writes it – a part ("AND2"), a flip-flop's half ("FF1.out1"),
+    /// a pin ("in1"), a nested chip's ("Chip1.in5") – lit by its value,
+    /// and one for each output with where it goes; inputs with nothing
+    /// writing them and outputs going nowhere left out.  A gate's inputs
+    /// are in1 and in2 (NOT's in), its output out; a flip-flop's halves
+    /// out1 and out2.  A pin is named everywhere as in its chip's wiring,
+    /// by its direction and number ("out7", "Chip3.in5"); an unused one
+    /// "pin<n>".  No values in figures: the
+    /// colours are them.  The nodes (the wires from a pin) are no entries:
+    /// they are the inputs' sources and the outputs' destinations.  The
+    /// names are the parser's, unique through the chip.
     func listing() -> [ChipLine] {
         guard let program else { return [] }
-        var lines: [ChipLine] = []
-        let known = directions.contains { $0 != .unused }
-        func add(_ chip: ChipProgram, depth: Int) {
-            for (i, b) in chip.pinBytes.enumerated() {
-                let direction = depth == 0 && known ? directions[i] : nil
-                if direction == .unused { continue }
-                let note = direction.map { $0 == .input ? "in" : "out" } ?? ""
-                lines.append(.init(id: lines.count, depth: depth, role: .pin(direction), partID: nil, operation: "PIN",
-                                   inputs: [token(b)], outputs: [], note: note))
-            }
+        typealias Piece = ChipLine.Piece
+        /// What writes a byte: a part's output (its name) or a node (the byte it copies).
+        enum Writer { case part(String), byte(Int) }
+        // What writes each byte and where each byte a node reads goes, by
+        // the chip (its start) the part or node is in.
+        var writers: [Int: [(scope: Int, writer: Writer)]] = [:], copies: [Int: [(scope: Int, byte: Int)]] = [:]
+        func collect(_ chip: ChipProgram) {
             for p in chip.parts {
-                if let nested = p.nested {
-                    lines.append(.init(id: lines.count, depth: depth, role: .header, partID: p.id, operation: p.name,
-                                       inputs: [], outputs: [], note: ""))
-                    add(nested, depth: depth + 1)
-                    lines.append(.init(id: lines.count, depth: depth, role: .end, partID: p.id, operation: "",
-                                       inputs: [], outputs: [], note: ""))
-                    continue
+                switch p.kind {
+                case .node:
+                    for d in p.outputs[0] {
+                        writers[d, default: []].append((chip.start, .byte(p.inputs[0])))
+                        copies[p.inputs[0], default: []].append((chip.start, d))
+                    }
+                case .chip:
+                    if let nested = p.nested { collect(nested) }
+                default:
+                    for (k, list) in p.outputs.enumerated() {
+                        for d in list {
+                            writers[d, default: []].append((chip.start, .part(p.kind == .flipFlop ? "\(p.name).out\(k + 1)" : p.name)))
+                        }
+                    }
                 }
-                let operation = p.kind == .flipFlop ? "FF<\(p.state.map { "\(value($0))" }.joined())>" : p.kind.rawValue
-                lines.append(.init(id: lines.count, depth: depth, role: .part, partID: p.id, operation: operation,
-                                   inputs: p.inputs.map(token), outputs: p.outputs.map { $0.map(token) }, note: ""))
             }
         }
-        add(program, depth: 0)
+        collect(program)
+
+        // Each chip's pins used, by byte: an input (true) or an output, by
+        // the chip table (the top chip's, if known), else by how it is used.
+        var pinInputs: [Int: Bool] = [:], pinNames: [Int: String] = [:]
+        func direct(_ chip: ChipProgram) {
+            // The pins this chip's own nodes read and its parts and nodes write.
+            var reads = Set<Int>(), writes = Set<Int>()
+            for p in chip.parts {
+                if let nested = p.nested { direct(nested); continue }
+                if p.kind == .node { reads.insert(p.inputs[0]) }
+                p.outputs.forEach { writes.formUnion($0) }
+            }
+            let known = chip.start == 0 && directions.contains { $0 != .unused }
+            for number in 1 ... 8 {
+                let index = ChipProgram.storedIndex(ofPin: number), b = chip.start + index
+                let input: Bool? = if known {
+                    directions[index] == .input ? true : directions[index] == .output ? false : nil
+                } else if reads.contains(b) {
+                    true
+                } else if writes.contains(b) {
+                    false
+                } else if writers[b] != nil {
+                    true
+                } else {
+                    copies[b] != nil ? false : nil
+                }
+                guard let input else { continue }
+                pinInputs[b] = input
+                pinNames[b] = (chip.name.isEmpty ? "" : chip.name + ".") + "\(input ? "in" : "out")\(number)"
+            }
+        }
+        direct(program)
+
+        var lines: [ChipLine] = []
+        func line(_ depth: Int, _ item: Int?, opens: Bool = false, notes: [Int], _ pieces: [Piece]) {
+            lines.append(ChipLine(id: lines.count, depth: depth, item: item, opens: opens, notes: notes, pieces: pieces))
+        }
+        /// Byte `byte`'s name as seen inside the chip named `scope` ("" the top
+        /// one); a pin's by its direction ("out7", "Chip3.in5").
+        func local(_ byte: Int, in scope: String) -> String {
+            let n = pinNames[byte] ?? name(byte)
+            return !scope.isEmpty && n.hasPrefix(scope + ".") ? String(n.dropFirst(scope.count + 1)) : n
+        }
+        /// What writes `byte` (from parts and nodes in the chip at `start`, or not), seen in `scope`.
+        func sources(_ byte: Int, from start: Int, inside: Bool, in scope: String) -> [Piece] {
+            let names = (writers[byte] ?? []).filter { ($0.scope == start) == inside }.map { w in
+                switch w.writer {
+                case .part(let s): s
+                case .byte(let b): local(b, in: scope)
+                }
+            }
+            return names.isEmpty ? [] : [.name(names.joined(separator: " | "), value(byte))]
+        }
+        func targets(_ bytes: [Int], in scope: String) -> [Piece] {
+            bytes.enumerated().flatMap { i, b in (i > 0 ? [Piece.mark(", ")] : []) + [.name(local(b, in: scope), value(b))] }
+        }
+
+        /// `chip`, named `scope` inside, in the one named `outer`; `notes`: the entries its head is in.
+        func describe(_ chip: ChipProgram, depth: Int, outer: String, notes: [Int]) {
+            let scope = chip.name
+            var pins: [(byte: Int, pieces: [Piece])] = []
+            for number in 1 ... 8 {
+                let b = chip.start + ChipProgram.storedIndex(ofPin: number)
+                guard let input = pinInputs[b] else { continue }
+                var pieces: [Piece] = [.key("\(input ? "in" : "out")\(number)", value(b))]
+                if chip.start != 0 {
+                    // Only what connects it outside, seen from there.
+                    let outside = input
+                        ? sources(b, from: chip.start, inside: false, in: outer)
+                        : targets((copies[b] ?? []).filter { $0.scope != chip.start }.map(\.byte), in: outer)
+                    if !outside.isEmpty { pieces += [.mark(": ")] + outside }
+                }
+                pins.append((b, pieces))
+            }
+            if !pins.isEmpty {
+                line(depth, nil, notes: notes, [.key("wiring", nil), .mark(": {")])
+                for pin in pins { line(depth + 1, pin.byte, opens: true, notes: notes + [pin.byte], pin.pieces) }
+                line(depth, nil, notes: notes, [.mark("}")])
+            }
+            for p in chip.parts where p.kind != .node {
+                if let nested = p.nested {
+                    line(depth, p.id, opens: true, notes: [p.id], [.key(p.name, nil), .mark(": {")])
+                    describe(nested, depth: depth + 1, outer: scope, notes: [p.id])
+                    line(depth, p.id, notes: [p.id], [.mark("}")])
+                    continue
+                }
+                var fields: [[Piece]] = []
+                for (i, b) in p.inputs.enumerated() {
+                    let from = sources(b, from: chip.start, inside: true, in: scope)
+                    if !from.isEmpty { fields.append([.field(p.kind == .not ? "in" : "in\(i + 1)"), .mark(": ")] + from) }
+                }
+                for (k, list) in p.outputs.enumerated() where !list.isEmpty {
+                    fields.append([.field(p.kind == .flipFlop ? "out\(k + 1)" : "out"), .mark(": ")] + targets(list, in: scope))
+                }
+                let key: [Piece] = [.key(p.name, output(of: p)), .mark(": {")]
+                guard !fields.isEmpty else {
+                    line(depth, p.id, opens: true, notes: [p.id], key + [.mark("}")])
+                    continue
+                }
+                line(depth, p.id, opens: true, notes: [p.id], key)
+                for f in fields { line(depth + 1, p.id, notes: [p.id], f) }
+                line(depth, p.id, notes: [p.id], [.mark("}")])
+            }
+        }
+        line(0, nil, notes: [], [.key(title, nil), .mark(": {")])
+        describe(program, depth: 1, outer: "", notes: [])
+        line(0, nil, notes: [], [.mark("}")])
         return lines
     }
 }

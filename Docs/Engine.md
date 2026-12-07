@@ -388,9 +388,9 @@ bytes or to other parts' input bytes), ended by $FF:
 
 | Opcode | Part | Operands |
 |---|---|---|
-| 01 / 02 / 03 | AND / OR / XOR | in0 in1, outputs |
+| 01 / 02 / 03 | AND / OR / XOR | in1 in2, outputs |
 | 04 | NOT | in, outputs |
-| 05 | flip‑flop | in0 in1 state0 state1, outputs of half 0, outputs of half 1 |
+| 05 | flip‑flop | in1 in2 state1 state2, outputs of half 1, outputs of half 2 |
 | 06 | nested chip | a whole chip inline (its offsets relative to its own start) |
 | 07 | end | lists *source, destinations…* (wires to and from pins), an empty list ends the chip |
 
@@ -441,6 +441,13 @@ chips.
   $F04A; the lab's $F04A/$F072, $F049).
 * **CHIP_NESTED** (opcode 6, $F415) flushes the queue, pushes the nested
   chip and runs it from its start + 8 with CHIP_BASE its start.
+* **CHIP_PINS_UPDATE** ($F44D, after the chips in CHIPS_EVAL and from the
+  world's code; the lab's $1DF4) carries the values between the pin bytes
+  and the wires, for each chip object and pin from **CHIP_PIN_BASE**
+  ($8370 by object, the lab's $156A) in CHIP_PIN_OBJECTS: an input pin
+  (chip table 1) wired to an object but a chip takes that object's colour
+  as its byte; an input pin **with no wire keeps its byte**; an output
+  pin's byte goes to the wire's other end (into a chip's pin byte at once).
 
 So, unlike the PC notes in `ro_chip_disasm.py`: outputs to the chip's own
 pins are queued (they arrive at the chip's end, after its nodes), the queue
@@ -584,8 +591,41 @@ is chip *n*+1): its **schematic** – all 8 pins where the chip has them
 (1‑4 down the left, 8‑5 down the right, nested chips' too), the parts in
 columns by the longest path from the inputs with feedback routed below,
 nested chips as boxes that open with a click (back with < or ⌘[), parts
-and pins dragged to untangle it – and its **listing** as `ro_chip_disasm.py` prints it,
-every byte with its value, refreshed each tick.
+and pins dragged to untangle it – and its **listing**, refreshed each tick.
+Each part (and each pin's wires) is turned the way its wires go
+(`ChipLayout.turns`): of its four turns (gates and flip‑flops also
+mirrored, a nested chip only turned) the one with the fewest wires leaving
+a port backwards, an output's counting double, then the one bending them
+least; worked out again whenever something is moved. A flip‑flop is twice
+as high as wide, as the game's. A click on one of the chip's own input pins
+with no wire (a dashed ring; not a nested chip's, not the prototype's)
+switches it in the running game (`ViewerModel.setChipPin`): the byte is
+written in the machine and in the copies the viewer reads, and
+CHIP_PINS_UPDATE leaves it so. Other pins take no click.
+
+The listing (`ChipSlot.listing`) is JSON‑like and follows the wires rather
+than the bytes, one line per connection. First the `wiring` block, the
+chip seen from outside: the pins used, each a key
+with its direction and number (`in1`, `out3`): a nested chip's with what
+connects it outside only (an input: what writes it, an output: where it
+goes, seen from the chip around it), the top chip's alone (its wires are
+the room's). Then each part as a block: a line per input by what writes it
+(`AND2`, a flip‑flop's half `FF1.out1`, a pin `in1`, a nested chip's
+`Chip1.in5`), a line per output with where it goes. Ports are counted
+from 1: a gate's `in1` `in2` and `out` (NOT's `in`), a flip‑flop's `out1`
+`out2`; inputs nothing writes and outputs going nowhere are left out, like
+unused pins. A pin is named everywhere as in its chip's wiring block, by
+direction and number (`out7`, `Chip3.in5`; an unused one `pin<n>`). The nodes are no entries: they are the inputs'
+sources and the outputs' destinations. A nested chip is described the same
+way inside braces. No values as 0/1: names and keys are lit orange when on
+(a pin by its byte, a part's name by its output, a flip‑flop's by half 1),
+the rest in the primary colour. The listing is one AppKit text: a drag
+selects (to copy), a click chooses the line's part in the schematic, whose
+lines are then marked blue; the schematic's note on a part shows its block
+(a nested chip's: its wiring). In the listing and the schematic a part's
+type is bold and its number a subscript (`ChipNameText`). Shown with the
+schematic (Both), the listing's column can be resized: from 220 points
+up to its widest line, as measured.
 
 In the Innovation Lab the **prototype** follows the 8 chips (`ChipSlot.prototype`,
 id 8): what a burn of it would make now, by the burner's own compile

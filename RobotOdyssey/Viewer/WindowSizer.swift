@@ -9,10 +9,13 @@ import SwiftUI
 /// window by their height, hiding them shrinks it to the room, and the
 /// sidebar shown or hidden widens or narrows it.  The window keeps its top
 /// left corner and stays on the screen; when the screen has no room for it
-/// the window fills the screen and the zoom becomes Fit.  Resizing the
-/// window by hand makes the zoom Fit too, but for its height with the
-/// details shown: they take it.  At launch with Fit the window takes the
-/// room's width at its height (restored, it may be wide for a sidebar).
+/// the window fills the screen and the zoom becomes Fit (for now: the zoom
+/// kept is the one chosen).  Resizing the window by hand makes the zoom Fit
+/// too, kept, but for its height with the details shown: they take it; with
+/// Fit the room's size is kept then (`ViewerModel.keptRoom`).  At launch
+/// (the game alone) the window is sized for the kept zoom or, with Fit, for
+/// the room's kept size, whatever size macOS restored it at with the panels
+/// shown before; without a kept size it takes the room's width at its height.
 @MainActor
 final class WindowSizer {
     private weak var window: NSWindow?
@@ -34,11 +37,12 @@ final class WindowSizer {
                 guard let self, let window = self.window else { return }
                 let size = window.frame.size
                 defer { self.lastSize = size }
-                guard !self.sizing, let model, !model.sizingWindow, model.zoom != 0,
+                guard !self.sizing, let model, !model.sizingWindow,
                       !window.styleMask.contains(.fullScreen) else { return }
                 let wider = abs(size.width - self.lastSize.width) > 0.5
                 let higher = abs(size.height - self.lastSize.height) > 0.5
-                if wider || (higher && !model.showDetails) { model.zoom = 0 }
+                // With a zoom and the details shown, the height is theirs.
+                if wider || (higher && (model.zoom == 0 || !model.showDetails)) { model.sizedByHand() }
             }
         }
     }
@@ -66,10 +70,13 @@ final class WindowSizer {
     }
 
     /// The window sized for `model.zoom` (1…5); Fit leaves it as it is, but
-    /// at launch (`model.fitsWindow`) it takes the room's width.
+    /// at launch (`model.fitsWindow`) it is sized for the room's kept size,
+    /// or without one takes the room's width.
     private func apply(_ model: ViewerModel) {
         guard model.zoom > 0 else {
-            if model.fitsWindow { fitWidth(model) }
+            if model.fitsWindow {
+                if let room = model.keptRoom { fitRoom(room, model) } else { fitWidth(model) }
+            }
             return
         }
         guard let window else { return }
@@ -104,6 +111,28 @@ final class WindowSizer {
         frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - size.width)
         frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - size.height)
         guard frame != window.frame else { return }
+        setFrame(frame, of: window)
+    }
+
+    /// Fit at launch: the window around the room at `room` (the game alone),
+    /// keeping its top left corner; if the screen is too small for that, as
+    /// large as the screen allows at the room's proportions.
+    private func fitRoom(_ room: CGSize, _ model: ViewerModel) {
+        guard let window, !model.showDetails, !window.styleMask.contains(.fullScreen) else { return }
+        let space = model.viewSpace
+        guard space.width > 0, space.height > 0,
+              let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        var frame = window.frame
+        let chrome = CGSize(width: frame.width - space.width, height: frame.height - space.height)
+        let scale = min(1, (visible.width - chrome.width) / room.width, (visible.height - chrome.height) / room.height)
+        let size = CGSize(width: (chrome.width + room.width * scale).rounded(),
+                          height: (chrome.height + room.height * scale).rounded())
+        let top = frame.maxY
+        frame.size = size
+        frame.origin.y = top - size.height
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - size.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - size.height)
+        guard abs(frame.width - window.frame.width) > 0.5 || abs(frame.height - window.frame.height) > 0.5 else { return }
         setFrame(frame, of: window)
     }
 

@@ -114,11 +114,15 @@ nonisolated protocol ToolSymbols: EngineSymbols {
 /// (the kit's and the Preview's have none) – where they are mapped: so far
 /// v2.0's (`Levels20Symbols`, `Lab20Symbols`).  Their programs, 8 of $400
 /// bytes at the pages of `chipPages`, and their pins' directions
-/// (`GameSymbols.chipPins`), as `ChipSet` reads them (Docs/Engine.md, *Chips*).
+/// (`GameSymbols.chipPins`), as `ChipSlot` reads them (Docs/Engine.md, *Chips*),
+/// and their pins' wires (`chipPinObjects` from `chipPinBase`, by object).
 nonisolated protocol ChipSymbols: EngineSymbols {
     var chipPages: Table { get }
     var chipRun: Routine { get }
     var chipsEval: Routine { get }
+    var chipPinsUpdate: Routine { get }
+    var chipPinBase: Table { get }
+    var chipPinObjects: Table { get }
 }
 
 nonisolated extension Levels20Symbols: ChipSymbols {}

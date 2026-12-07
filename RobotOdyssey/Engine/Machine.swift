@@ -109,6 +109,15 @@ nonisolated final class Machine {
     /// Bank 1 of the language card as it is now, wherever it is mapped.
     var bank1: [UInt8] { Array(apple.languageCardRAM[0 ..< 0x1000]) }
 
+    /// Writes `value` in the language card's RAM at `address`: $D000-$DFFF
+    /// in bank 1 (where the chips 0-3 are), $E000-$FFFF; the switches stay.
+    func setLanguageCard(_ address: Int, to value: UInt8) {
+        precondition((0xD000 ..< 0x10000).contains(address), "the language card's $D000-$FFFF")
+        var card = apple.languageCardRAM
+        card[address < 0xE000 ? address - 0xD000 : address - 0xC000] = value
+        apple.load(memory: apple.cpu.mem, languageCard: card)
+    }
+
     /// An independent machine in the same state: memory, banks, registers, soft switches, devices, natives and layers.
     func copy() -> Machine {
         let m = Machine(apple: apple.copy(), variant: variant)      // the hooks with it

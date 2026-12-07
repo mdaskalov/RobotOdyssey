@@ -29,7 +29,7 @@ so those folders must not use SwiftUI.
 | `World` | one world's 64K + bank 1, read by name: objects, rooms, texts, wires, sprites, colour patterns, code rooms, what the player carries |
 | `WorldMap` | the rooms laid out by their exits (simulated annealing, fixed seed) |
 | `Robot` | the robots' objects, state offsets and sprites per engine |
-| `Chip` | the 8 chips as the world has them (`ChipSlot`: pages by `ChipSymbols`, bank 1, the chip table) and their programs parsed (`ChipProgram`, `ChipParser`: Data/ro_chip_disasm.py ported, the same listing) |
+| `Chip` | the 8 chips as the world has them (`ChipSlot`: pages by `ChipSymbols`, bank 1, the chip table, the pins' wires) and their programs parsed (`ChipProgram`, `ChipParser`: Data/ro_chip_disasm.py's parsing ported, its names); `ChipSlot.listing` describes a program JSON‑like, by what writes each input and where each output goes |
 
 **Symbols/** – the game's memory by name (Symbols.md). `GameSymbols`
 (engine main, world image, zero page), `LevelsSymbols`/`KitSymbols`/
@@ -75,8 +75,8 @@ images, the mouse), `RoomCanvas` + `NativeLayer` (layers 1–2 as an image,
 3–4 drawn over it; `PatternColour` gives a big text its colour), `RoomCell`/
 `RoomImage` (thumbnails), `RoomContents` (what is in the selected room),
 `WorldView`, `WorldPanel` (the details), `ChipView` (a chip chosen in the
-details' Chips, over the room: its schematic laid out by `ChipLayout`, its
-listing), `CurrentRoomPanel` (the sidebar),
+details' Chips, over the room: its schematic laid out by `ChipLayout`, the
+parts turned by `ChipLayout.turns`, its listing), `CurrentRoomPanel` (the sidebar),
 `WorldMapView`, `DisplayFrames`, `MouseCapture`, `WindowSizer`.
 
 ## From the disks to the canvas

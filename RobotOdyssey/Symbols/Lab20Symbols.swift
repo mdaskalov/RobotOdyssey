@@ -229,9 +229,11 @@ nonisolated final class Lab20Symbols: GameSymbols, ToolSymbols, @unchecked Senda
     let chipFlush = Routine(0x1D92)
     let chipNested = Routine(0x1DBC)
 
-    /// Each tick after the chips (and from the world's code): the values
-    /// between the chips' programs and their objects' pins.
-    let chipPinsUpdate = Routine(0x1DF4, guess: true)
+    /// Each tick after the chips (CHIPS_EVAL's JSR at $1F46; the world's
+    /// code's at $08DA): the values between the chips' pin bytes and their
+    /// wires, as the levels' CHIP_PINS_UPDATE ($F44D): an input pin with no
+    /// wire keeps its byte; colour → 0/1 by $1540.
+    let chipPinsUpdate = Routine(0x1DF4)
 
     /// CHIPS_EVAL's chip, 7 down to 0; runs the 8 chips.
     let chipIndex = Byte(0x1F11)

@@ -21,6 +21,16 @@ struct WorldView: View {
                     .focused($focused)
                     .focusEffectDisabled()
                     .onKeyPress(phases: [.down, .repeat, .up]) { press in
+                        // The chip view over the room: Esc closes it, no key is the game's.
+                        if model.shownChip != nil {
+                            switch press.phase {
+                            case .up: model.release(press.key.character.lowercased())
+                            case .down where press.key == .escape: model.selectedChip = nil
+                            case .down: beep()
+                            default: break
+                            }
+                            return .handled
+                        }
                         if model.playing {
                             let key = press.key.character.lowercased()
                             if press.phase == .up {
@@ -43,12 +53,20 @@ struct WorldView: View {
                         return .handled
                     }
                     // Key ups go elsewhere then: a key held would walk on.
+                    // The keys stay the game's: a click in the sidebar (a list
+                    // would choose rows by typing) or the details gives them
+                    // back at once; only the chip view's listing keeps them
+                    // (to copy from it), until the chip view closes.
                     .onChange(of: focused) {
                         model.canvasFocused = focused
                         if !focused {
                             model.releaseKeys()
                             model.releaseMouse()
+                            if model.shownChip == nil { refocus() }
                         }
+                    }
+                    .onChange(of: model.shownChip) {
+                        if model.shownChip == nil { refocus() } else { model.releaseKeys() }
                     }
                     #if os(macOS)
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
@@ -96,6 +114,18 @@ struct WorldView: View {
         .onAppear { focused = true }
     }
 
+    /// The canvas takes the keys again, once the event that took them is done.
+    private func refocus() {
+        DispatchQueue.main.async { focused = true }
+    }
+
+    /// A key that does nothing here.
+    private func beep() {
+        #if os(macOS)
+        NSSound.beep()
+        #endif
+    }
+
     /// With the details shown and a zoom, the room's height if the space
     /// has room for it and the details; else (Fit, no details) nil.
     private func roomHeight(in space: CGSize) -> CGFloat? {
@@ -105,12 +135,13 @@ struct WorldView: View {
     }
 
     /// The details' handle: with a zoom it starts at their height now, and
-    /// dragging it makes the zoom Fit with the details' height set by it.
+    /// dragging it makes the zoom Fit with the details' height set by it
+    /// (a size by hand: the room's is kept, `ViewerModel.sizedByHand`).
     private func handleHeight(_ room: CGFloat?, in space: CGSize) -> Binding<Double> {
         Binding(get: { room.map { space.height - $0 - 1 } ?? model.detailsHeight },
                 set: { height in
                     model.detailsHeight = height
-                    model.zoom = 0
+                    model.sizedByHand()
                 })
     }
 }

@@ -188,6 +188,21 @@ nonisolated final class GameLoop {
     var memory: [UInt8] { machine.apple.cpu.mem }
     var bank1: [UInt8] { machine.bank1 }
 
+    /// Sets byte `index` of chip `chip`'s (0-7) program – a pin's, by its
+    /// stored index – to `value`: in the machine, and in the copies the
+    /// viewer reads (the tick's start, the draws' starts), so it shows at
+    /// once, paused too.  For an input pin with no wire, which keeps it
+    /// (CHIP_PINS_UPDATE); a wired one gets its wire's value again next tick.
+    func setChipByte(_ chip: Int, _ index: Int, to value: UInt8, pages: Int) {
+        let page = Int(machine.apple.cpu.mem[pages + chip]) << 8
+        guard (0xD000 ..< 0xF000).contains(page) else { return }
+        // Some may be the same machine: the write is the same.
+        let copies: [Machine?] = [machine, tickStart, drawStart, shownDrawStart, previousShown?.drawStart]
+        for m in copies.compactMap({ $0 }) {
+            m.setLanguageCard(page + index, to: value)
+        }
+    }
+
     /// The hi-res page on screen.
     func screen() -> HiresScreen { machine.apple.hiresScreen() }
 
