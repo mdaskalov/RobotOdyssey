@@ -874,6 +874,11 @@ nonisolated extension ReverseBurn {
     static func burnPrototype(memory: [UInt8], bank1: [UInt8]) -> Burnt? {
         guard isInnovationLab(memory) else { return nil }
         let machine = Machine(memory: memory, bank1: bank1, variant: nil)
+        // A new machine reads ROM at $D000-$FFFF (none here): the card's RAM
+        // read and written, bank 2, as the running game has it.  Without it
+        // the compile's calls into the engine there ($F343 for a part in
+        // the prototype) hit zeros.
+        machine.apple.throwSwitch(Self.bank2)
         let lab = ReverseBurn(memoryOf: machine.apple)
         let room = prototypeRoom(memory).room
         let chips = Array(ChipSlot.firstObject ..< ChipSlot.firstObject + ChipSlot.count)
