@@ -130,7 +130,7 @@ struct ChipPackage: View {
 /// (`ChipLayout`), its description (`ChipSlot.listing`), or both, the
 /// values as the game has them now.  A nested chip opens with a click; the
 /// path to it is above (with a back button), with the chip's address and
-/// pins.  Parts and pins can be dragged (`ViewerModel.chipMoves`); a click
+/// pins.  Parts can be dragged (`ViewerModel.chipMoves`), pins stay; a click
 /// on an input pin with no wire switches it in the running game
 /// (`ViewerModel.setChipPin`).
 struct ChipView: View {
@@ -196,7 +196,7 @@ struct ChipView: View {
                 Button("Arrange Again", systemImage: "arrow.counterclockwise") { model.chipMoves[level(slot)] = nil }
                     .labelStyle(.iconOnly).buttonStyle(.borderless)
                     .disabled(model.chipMoves[level(slot)]?.isEmpty ?? true)
-                    .help("Put the parts and pins you moved back where the layout has them")
+                    .help("Put the parts you moved back where the layout has them")
                 Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoom = max(zoom / 1.25, 0.4) }
                     .labelStyle(.iconOnly).buttonStyle(.borderless)
                 Button("Zoom In", systemImage: "plus.magnifyingglass") { zoom = min(zoom * 1.25, 4) }
@@ -690,6 +690,15 @@ struct ChipLayout {
     static let columnGap: CGFloat = 96
     static let rowGap: CGFloat = 26
 
+    /// The middle of the pins' rows (both sides have them over the same height).
+    var middle: CGFloat {
+        let ys = pins.map(\.point.y)
+        return ((ys.min() ?? 0) + (ys.max() ?? 0)) / 2
+    }
+
+    /// The height with the pins in the middle: as much above as below them.
+    var balancedHeight: CGFloat { 2 * max(middle, size.height - middle) }
+
     /// Where a box's centre or a pin is laid out.
     func centre(of id: Int) -> CGPoint? {
         if let b = boxes.first(where: { $0.id == id }) { return CGPoint(x: b.frame.midX, y: b.frame.midY) }
@@ -986,9 +995,13 @@ struct ChipLayout {
 /// wires go (`ChipLayout.turns`), again whenever something moved.  The part
 /// or pin under the pointer and the part chosen show their wires; a click
 /// chooses a part, opens a nested chip, switches a pin of `settable`
-/// (others ignore it); a drag moves a part or a pin (`moves`, by id, from
-/// where the layout has it).  Fits the space it has (between half and one
-/// and a half times), then by `zoom`; scrolls if larger.
+/// (others ignore it); a drag moves a part (`moves`, by id, from where
+/// the layout has it), the pins stay where the layout has them.  The
+/// board keeps the pins in the middle of its height (at least the view's),
+/// growing up and down as parts go beyond; while a part is dragged what
+/// is in view stays where it is, unless the part goes over the top: then
+/// the view scrolls along with it.  Fits the space it has (between half
+/// and one and a half times), then by `zoom`; scrolls if larger.
 private struct ChipSchematic: View {
     let slot: ChipSlot
     let layout: ChipLayout
@@ -999,8 +1012,11 @@ private struct ChipSchematic: View {
     @Binding var hovered: Int?
     @Binding var moves: [Int: CGSize]
     let click: (Int?) -> Void
-    /// The box or pin being dragged, and its move when the drag began.
+    /// The box being dragged, and its move when the drag began.
     @State private var drag: (id: Int, from: CGSize)?
+    /// Where the board is scrolled to, as set and as it is.
+    @State private var position = ScrollPosition()
+    @State private var offset = CGPoint.zero
 
     /// The layout with the moves and the turns: the parts and pins where they are now.
     private struct Placed {
@@ -1034,12 +1050,15 @@ private struct ChipSchematic: View {
         var parts: [Part] = []
         var pins: [Pin] = []
         var size = CGSize.zero
+        /// How far down from the layout everything is (the room above it).
+        var shift: CGFloat = 0
         private var partIndex: [Int: Int] = [:], pinIndex: [Int: Int] = [:]
 
-        init(parts: [Part], pins: [Pin], size: CGSize) {
+        init(parts: [Part], pins: [Pin], size: CGSize, shift: CGFloat) {
             self.parts = parts
             self.pins = pins
             self.size = size
+            self.shift = shift
             for (i, p) in parts.enumerated() { partIndex[p.id] = i }
             for (i, p) in pins.enumerated() { pinIndex[p.id] = i }
         }
@@ -1055,11 +1074,12 @@ private struct ChipSchematic: View {
         }
     }
 
-    /// The parts and pins where they are moved to, spread over a view of
-    /// `view` (in the layout's units) where it is smaller – the pins 5-8 at
-    /// its right edge, the parts centred between, all centred in its
-    /// height; where larger as they are (and it scrolls, growing to the
-    /// right and down) –, then turned.
+    /// The parts where they are moved to and the pins, spread over a view of
+    /// `view` (in the layout's units) where it is narrower – the pins 5-8 at
+    /// its right edge, the parts centred between; where wider as they are
+    /// (and it scrolls, growing to the right) –, the pins in the middle of
+    /// the height, as much room above them as below (at least half the
+    /// view's height each, more where a part goes further), then turned.
     private func placed(in view: CGSize) -> Placed {
         var places: [Int: CGPoint] = [:]
         func moved(_ p: CGPoint, _ id: Int) -> CGPoint {
@@ -1067,31 +1087,34 @@ private struct ChipSchematic: View {
             return CGPoint(x: p.x + m.width, y: p.y + m.height)
         }
         for b in layout.boxes { places[b.id] = moved(CGPoint(x: b.frame.midX, y: b.frame.midY), b.id) }
-        for p in layout.pins { places[p.id] = moved(p.point, p.id) }
+        for p in layout.pins { places[p.id] = p.point }
         let half = Dictionary(uniqueKeysWithValues: layout.boxes.map { ($0.id, max($0.frame.width, $0.frame.height) / 2) })
         let m = ChipLayout.margin
         let ends = places.map { id, p in CGPoint(x: p.x + (half[id] ?? 0), y: p.y + (half[id] ?? 0)) }
-        var size = CGSize(width: max(layout.size.width, (ends.map(\.x).max() ?? 0) + m + 14),
-                          height: max(layout.size.height, (ends.map(\.y).max() ?? 0) + m + 24))
-        let dx = max(view.width - size.width, 0), dy = max(view.height - size.height, 0) / 2
-        if dx > 0 || dy > 0 {
-            for b in layout.boxes { places[b.id]!.x += dx / 2; places[b.id]!.y += dy }
-            for p in layout.pins { places[p.id]!.x += p.left ? 0 : dx; places[p.id]!.y += dy }
-            size = CGSize(width: size.width + dx, height: size.height + 2 * dy)
-        }
+        let width = max(layout.size.width, (ends.map(\.x).max() ?? 0) + m + 14)
+        let dx = max(view.width - width, 0)
+        let middle = layout.middle
+        let above = (places.map { id, p in middle - p.y + (half[id] ?? 0) }.max() ?? 0) + m + 8
+        let below = (places.map { id, p in p.y + (half[id] ?? 0) - middle }.max() ?? 0) + m + 24
+        let reach = max(above, below, layout.balancedHeight / 2, view.height / 2)
+        let shift = reach - middle
+        for b in layout.boxes { places[b.id]!.x += dx / 2; places[b.id]!.y += shift }
+        for p in layout.pins { places[p.id]!.x += p.left ? 0 : dx; places[p.id]!.y += shift }
+        let size = CGSize(width: width + dx, height: 2 * reach)
         let turns = layout.turns(at: places)
         return Placed(parts: layout.boxes.map { Placed.Part($0, centre: places[$0.id]!, turn: turns[$0.id] ?? ChipTurn()) },
                       pins: layout.pins.map { Placed.Pin(pin: $0, point: places[$0.id]!,
                                                          facing: (turns[$0.id] ?? $0.turns[0]).direction) },
-                      size: size)
+                      size: size, shift: shift)
     }
 
     var body: some View {
         GeometryReader { geo in
-            let fit = min(geo.size.width / layout.size.width, geo.size.height / layout.size.height)
+            let fit = min(geo.size.width / layout.size.width, geo.size.height / layout.balancedHeight)
             let scale = min(max(fit, 0.5), 1.5) * zoom
             // A point short of the view, so that rounding brings no scroller.
             let placed = placed(in: CGSize(width: max(geo.size.width - 1, 0) / scale, height: max(geo.size.height - 1, 0) / scale))
+            let dragged = drag.flatMap { d in placed.parts.first { $0.id == d.id } }
             ScrollView([.horizontal, .vertical]) {
                 Canvas { ctx, _ in
                     ctx.scaleBy(x: scale, y: scale)
@@ -1108,34 +1131,52 @@ private struct ChipSchematic: View {
                 }
                 .onTapGesture { p in click(item(at: p, scale: scale, placed)) }
                 .gesture(
-                    DragGesture(minimumDistance: 4)
+                    // In the view's space, not the board's: the board moves under a drag as it grows and scrolls.
+                    DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
                         .onChanged { g in move(g, scale: scale, placed) }
                         .onEnded { _ in drag = nil }
                 )
                 .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
             }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { offset = $1 }
+            .onChange(of: [placed.shift, dragged?.frame.minY ?? 0]) { old, new in
+                guard dragged != nil else { return }
+                // What is in view stays (the board grew or shrank above it), but not the part dragged over the top.
+                var y = offset.y + (new[0] - old[0]) * scale
+                y = min(y, (new[1] - ChipLayout.margin) * scale)
+                y = max(min(y, placed.size.height * scale - geo.size.height), 0)
+                if abs(y - offset.y) > 0.5 { position.scrollTo(x: offset.x, y: y) }
+            }
         }
+        .coordinateSpace(.named(Self.space))
         .background(ChipColours.board)
     }
 
-    /// The pin or part at `p` (in the view's points).
+    private static let space = "chipBoard"
+
+    /// The pin or part at `p` (in the board's points).
     private func item(at p: CGPoint, scale: CGFloat, _ placed: Placed) -> Int? {
         let q = CGPoint(x: p.x / scale, y: p.y / scale)
         if let pin = placed.pins.first(where: { hypot($0.point.x - q.x, $0.point.y - q.y) <= 12 }) { return pin.id }
         return placed.parts.first { $0.frame.insetBy(dx: -4, dy: -4).contains(q) }?.id
     }
 
-    /// Moves the part or pin the drag began on, no further up or left than the board's edge.
+    /// Moves the part the drag began on, no further left than the board's
+    /// edge (up and down the board grows); one begun on a pin (or nothing)
+    /// moves nothing.  `g` is in the view's space, the board scrolled by `offset`.
     private func move(_ g: DragGesture.Value, scale: CGFloat, _ placed: Placed) {
         if drag == nil {
-            guard let id = item(at: g.startLocation, scale: scale, placed) else { return }
+            let start = CGPoint(x: g.startLocation.x + offset.x, y: g.startLocation.y + offset.y)
+            guard let id = item(at: start, scale: scale, placed),
+                  layout.boxes.contains(where: { $0.id == id }) else { return }
             drag = (id, moves[id] ?? .zero)
             hovered = id
         }
         guard let drag, let base = layout.centre(of: drag.id) else { return }
-        let low = layout.boxes.first { $0.id == drag.id }.map { 4 + max($0.frame.width, $0.frame.height) / 2 } ?? 12
+        let low = layout.boxes.first { $0.id == drag.id }.map { 4 + max($0.frame.width, $0.frame.height) / 2 } ?? 4
         moves[drag.id] = CGSize(width: max(drag.from.width + g.translation.width / scale, low - base.x),
-                                height: max(drag.from.height + g.translation.height / scale, low - base.y))
+                                height: drag.from.height + g.translation.height / scale)
     }
 
     private func draw(_ placed: Placed, _ ctx: inout GraphicsContext) {
