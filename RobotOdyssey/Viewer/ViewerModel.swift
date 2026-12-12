@@ -1184,12 +1184,17 @@ final class ViewerModel {
     /// the player's hand (TOOL_MODE): the soldering pen after none, the
     /// remote control after the pen, the player's own look after the remote.
     /// TAKE_TOOL ($BDE1) puts the tool in hand away and takes the other at
-    /// once (the key of the tool in hand does nothing).  Nil in the loader.
+    /// once (the key of the tool in hand does nothing).  v2.0 takes no remote
+    /// control in hand – R switches it on or off at once –: the pen and the
+    /// player's own look in turn.  Nil in the loader.
     var nextToolKey: UInt8? {
         guard let running = loop, running.world == selectedWorldID, !running.loop.inLoader,
               let world = selectedWorld
         else { return nil }
         let toolMode = world.symbols.toolMode.address
+        if world.version == .v2_0 {
+            return running.loop.memory[toolMode] == 0xFD ? 0xC3 : 0xD3
+        }
         switch running.loop.memory[toolMode] {
         case 0x00: return 0xD3                      // S: the soldering pen
         case 0xFD: return 0xD2                      // R: the remote control
