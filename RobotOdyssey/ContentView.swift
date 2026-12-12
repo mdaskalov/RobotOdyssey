@@ -167,5 +167,5 @@ struct ResizeHandle: View {
 }
 
 #Preview {
-    ContentView(model: ViewerModel())
+    ContentView(model: .preview())
 }
