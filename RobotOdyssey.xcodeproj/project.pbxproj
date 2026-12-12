@@ -10,6 +10,7 @@
 		000000000000000260000000 /* Apple2Kit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000250000000 /* Apple2Kit */; };
 		000000000000000360000000 /* Apple2Kit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000350000000 /* Apple2Kit */; };
 		C4318B9330A2090500FED8D8 /* Apple2Kit in Frameworks */ = {isa = PBXBuildFile; productRef = C4318B9230A2090500FED8D8 /* Apple2Kit */; };
+		C4BAF6AD30C9DA9F00B6233D /* Apple2Kit in Frameworks */ = {isa = PBXBuildFile; productRef = C4BAF6AC30C9DA9F00B6233D /* Apple2Kit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,7 +28,6 @@
 				RobotOdyssey.swift,
 				Viewer/ChipView.swift,
 				Viewer/CurrentRoomPanel.swift,
-				Viewer/WorldMapView.swift,
 				Viewer/WorldPanel.swift,
 				Viewer/WorldView.swift,
 				VolumeMenuItem.swift,
@@ -42,7 +42,6 @@
 				RobotOdyssey.swift,
 				Viewer/ChipView.swift,
 				Viewer/CurrentRoomPanel.swift,
-				Viewer/WorldMapView.swift,
 				Viewer/WorldPanel.swift,
 				Viewer/WorldView.swift,
 				VolumeMenuItem.swift,
@@ -78,6 +77,7 @@
 			isa = PBXFrameworksBuildPhase;
 			files = (
 				C4318B9330A2090500FED8D8 /* Apple2Kit in Frameworks */,
+				C4BAF6AD30C9DA9F00B6233D /* Apple2Kit in Frameworks */,
 			);
 		};
 		000000000000000230000000 /* Frameworks */ = {
@@ -134,6 +134,7 @@
 			name = RobotOdyssey;
 			packageProductDependencies = (
 				C4318B9230A2090500FED8D8 /* Apple2Kit */,
+				C4BAF6AC30C9DA9F00B6233D /* Apple2Kit */,
 			);
 			productName = MyApp;
 			productReference = 000000000000000000000120 /* RobotOdyssey.app */;
@@ -214,7 +215,7 @@
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				C42E1B1930B8BE210073F710 /* XCRemoteSwiftPackageReference "Apple2Kit" */,
+				C4BAF6AB30C9DA9F00B6233D /* XCRemoteSwiftPackageReference "Apple2Kit" */,
 			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
@@ -619,12 +620,12 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		C42E1B1930B8BE210073F710 /* XCRemoteSwiftPackageReference "Apple2Kit" */ = {
+		C4BAF6AB30C9DA9F00B6233D /* XCRemoteSwiftPackageReference "Apple2Kit" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/mdaskalov/Apple2Kit.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.13.0;
+				minimumVersion = 1.15.1;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -640,6 +641,11 @@
 		};
 		C4318B9230A2090500FED8D8 /* Apple2Kit */ = {
 			isa = XCSwiftPackageProductDependency;
+			productName = Apple2Kit;
+		};
+		C4BAF6AC30C9DA9F00B6233D /* Apple2Kit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C4BAF6AB30C9DA9F00B6233D /* XCRemoteSwiftPackageReference "Apple2Kit" */;
 			productName = Apple2Kit;
 		};
 /* End XCSwiftPackageProductDependency section */
