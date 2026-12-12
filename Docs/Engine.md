@@ -632,7 +632,7 @@ id 8): what a burn of it would make now, by the burner's own compile
 (BURN_COMPILE $93E9, the tick after a press's first flash, to its RTS) run
 on a copy of the machine (`ReverseBurn.burnPrototype`): BURNER_CHIP a
 chip that can't be in the prototype (in another room, else with no wire),
-its CHIP_PAGES entry $40 (hi‑res page 2, which a burn doesn't read). So it
+its CHIP_PAGES entry $40 (hi‑res page 2, which a burn doesn't read). The copy's language card is switched to RAM, bank 2 ($C083), as the game runs it: a new machine reads ROM there, and the compile calls the engine at $F343 once the prototype has parts. So it
 is a burn's: parts that lead to no output pin are left out, a wire between
 two inner pins isn't seen, the values are the pins', gate inputs' and
 flip‑flops' colours (as a burn reads them), nested chips' programs copied

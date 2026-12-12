@@ -464,27 +464,35 @@ A second target, `RobotOdysseyTV` (its own scheme, bundle id
 only). It compiles the `RobotOdyssey/` folder – engine, model, natives,
 symbols, `ViewerModel`, `RoomCanvas`, the asset catalog and the bundled disks
 – without the Mac's panels (`RobotOdyssey.swift`, `ContentView.swift`,
-`WorldView`, `WorldPanel`, `WorldMapView`, `CurrentRoomPanel` (the `Sidebar`): the target's
-membership exceptions in the project; `RoomCell` is shared), plus
+`WorldView`, `WorldPanel`, `CurrentRoomPanel` (the `Sidebar`): the target's
+membership exceptions in the project; `RoomCell` and `WorldMapView` are shared), plus
 `RobotOdysseyTV/`: the game full screen from launch (`TVGameView`), the
 world played last (else the first), following the player and the loader.
 Menu opens the menu over it (`TVMenu`, the game paused while it is open):
 back to the game, Levels (the worlds and the saved games), Inspect Rooms
-(the world's rooms as thumbnails), Inspect This Room, Restart, the game's
+(the world's map, `WorldMapScreen`: `WorldMapView` full screen at full
+thumbnail size, the rooms focusable buttons, the exit badges labels; a
+room chosen is inspected, Menu closes it back to the game), Restart, the game's
 keys Esc, ? and Ctrl-S, the display. Inspecting (`playing` off, as the
-Mac's canvas out of Play): the arrows go to the room next door, select back
-to the player's room and the game. `MouseCapture` does nothing there (no pointer), the native
+Mac's canvas out of Play, only from the map): the arrows go to the room next door, select or Menu
+back to the map. `MouseCapture` does nothing there (no pointer), the native
 layer's font is a `UIFont` (`PlatformFont`).
 
 Input: a game controller is the Apple's joystick (Apple2Kit's
 `GameControllers`, as on the Mac), a hardware keyboard the Apple's keyboard
-(`AppleKeyboard`). The Siri Remote: the clickpad's arrows each type one
-I J K M (the loader: the Apple's arrow keys), select types space (take or
-drop; the loader: Return), play/pause takes the next tool – cursor,
-soldering pen, remote control, by the key of TOOL_KEYS after TOOL_MODE's
-tool (`ViewerModel.nextToolKey`; TAKE_TOOL swaps one tool for another at
-once, the key of the tool in hand does nothing) – and pauses in the loader,
-Menu the menu. A game controller's shoulders take the tools (left C, right
+(`AppleKeyboard`). The Siri Remote is read as a game controller's micro
+gamepad (`SiriRemote`, absolute clickpad positions): a click on the
+clickpad's edge is an arrow key held as long as the click (I J K M; the
+loader: the Apple's arrow keys), a click in its middle space (take or
+drop; the loader: Return); a finger moving on it is the Apple's mouse
+(`ViewerModel.dragMouse`, the whole clickpad across = half the canvas's width),
+so the player moves smoothly, into a robot. Play/pause takes the next tool
+by the key of TOOL_KEYS after TOOL_MODE's tool (`ViewerModel.nextToolKey`;
+TAKE_TOOL swaps one tool for another at once, the key of the tool in hand
+does nothing): v1.1 cursor, soldering pen, remote control; v2.0 only the
+cursor and the pen, its R switches the remote control on or off at once.
+Play/pause held ½ s types R. In the loader play/pause pauses. Menu the
+menu. A game controller's shoulders take the tools (left C, right
 S, a trigger R), its ☰ the menu; the presses the system makes of its other
 buttons (select, arrows, B as Menu) are left out, the joystick has them.
 
@@ -497,7 +505,8 @@ too), plus `RobotOdysseyTouch/`: the game full screen from launch
 (`TouchGameView`), the world played last, the status bar and home indicator
 hidden. Buttons at the top right: the menu (`TouchMenu`, over the game at the
 side, the game paused under it – the TV menu's entries, the display, Touch
-Mouse, Open Disk Images…), the next tool, and the on‑screen keyboard (a
+Mouse, Open Disk Images…; Inspect Rooms closes it and opens the map full
+screen, pinch to zoom (kept), a room tapped is inspected, an exit badge scrolls to its room, Close back to the game), the next tool, and the on‑screen keyboard (a
 hidden text field whose typing goes to the game, Return included; the game moves up and scales to fit the space above it).
 
 Touch: *Touch Mouse* (on by default, kept) makes the screen the Apple's
@@ -506,7 +515,7 @@ mouse, as the Mac's taken mouse: a drag moves the player
 button (`clickMouse`; before the card is in, the first tap is space). Off, a
 swipe types one I J K M, a tap space. In the loader a swipe is an arrow key
 and a tap Return; inspecting, a swipe goes to the room next door and a tap
-back to the game. A hardware keyboard and a game controller work as on the
+back to the map. A hardware keyboard and a game controller work as on the
 Mac.
 
 Not there yet: a tvOS app icon and top shelf image (the asset catalog has

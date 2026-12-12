@@ -22,7 +22,7 @@ struct WorldPanel: View {
     @State private var scrolled = Scrolled()
 
     /// The coordinate space of the panel's contents, which scroll with them.
-    static let contents = "WorldPanel.contents"
+    static let contents = WorldMapView.contents
 
     var body: some View {
         GeometryReader { geo in

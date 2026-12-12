@@ -1,3 +1,4 @@
+import Apple2Kit
 import SwiftUI
 
 /// The rooms as they connect (WorldMap), in the world panel: each island of
@@ -5,6 +6,11 @@ import SwiftUI
 /// on the room's edge, then the rooms without exits as in the grid; wider
 /// than the panel, it scrolls across.  It keeps the selected room in view
 /// while the panel shows it (`follow`), so it follows the player.
+///
+/// Shared by all targets: on the Mac in the world panel, on iOS and tvOS full
+/// screen (`WorldMapScreen`).  With `pick`, choosing a room calls it in
+/// place of selecting the room.  On tvOS the rooms are focusable buttons
+/// and the exit badges only labels (no buttons inside buttons).
 struct WorldMapView: View {
     /// Scrolls the world panel to a room's row if it shows the map (its
     /// frame in the panel's contents); false if it doesn't.
@@ -18,11 +24,20 @@ struct WorldMapView: View {
     /// The width to lay the islands out in (wider if an island is).
     let width: CGFloat
     let follow: Follow
+    /// Called with the room chosen, in place of selecting it.
+    var pick: ((Int) -> Void)?
     /// The room just clicked on the map: already in view.
     @State private var clicked: Int?
     /// The rooms' middles (y) in the map, where their rows are.
     @State private var rows: [Int: CGFloat] = [:]
     @State private var placed = Placed()
+    #if os(tvOS)
+    @FocusState private var focusedRoom: Int?
+    #endif
+
+    /// The coordinate space of the scroll view's contents the map is in
+    /// (`follow` gets the map's frame in it).
+    static let contents = "WorldMapView.contents"
 
     private static let gap: CGFloat = 2
     /// The map's coordinate space, which scrolls across but not up or down.
@@ -65,10 +80,13 @@ struct WorldMapView: View {
                     }
                 }
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(WorldPanel.contents)) } action: { placed.map = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.contents)) } action: { placed.map = $0 }
             .task(id: world.id) {
                 await Task.yield()                      // once laid out
                 reveal(model.selectedRoom, across)
+                #if os(tvOS)
+                focusedRoom = model.selectedRoom
+                #endif
             }
             .onChange(of: model.selectedRoom) { _, room in
                 if room != clicked {
@@ -89,10 +107,18 @@ struct WorldMapView: View {
 
     /// A room of the map: click it to select it; notes its row (`rows`).
     private func place(_ view: some View, _ room: Int) -> some View {
+        #if os(tvOS)
+        Button { click(room) } label: { view }
+            .buttonStyle(.card)
+            .focused($focusedRoom, equals: room)
+            .id(RoomAnchor(room: room))
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midY } action: { rows[room] = $0 }
+        #else
         view
             .onTapGesture { click(room) }
             .id(RoomAnchor(room: room))
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midY } action: { rows[room] = $0 }
+        #endif
     }
 
     private func island(_ island: WorldMap.Island, tile: CGSize) -> some View {
@@ -113,6 +139,7 @@ struct WorldMapView: View {
     }
 
     private func click(_ room: Int) {
+        if let pick { return pick(room) }
         clicked = room
         model.selectedRoom = room
     }
@@ -154,19 +181,21 @@ private struct MapRoom: View {
             }
             .overlay {
                 ForEach(exits, id: \.self) { exit in
+                    #if os(tvOS)
+                    badge(exit)
+                        .padding(2)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: exit.direction.edge)
+                    #else
                     Button {
                         model.selectedRoom = exit.room
                     } label: {
-                        Text(exit.direction.arrow + hex(exit.room))
-                            .font(.caption2.monospaced().bold())
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 3)
-                            .background(.yellow.opacity(0.85), in: Capsule())
+                        badge(exit)
                     }
                     .buttonStyle(.plain)
                     .help("Exit \(exit.direction.arrow) leads to \(roomTitle(exit.room))")
                     .padding(2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: exit.direction.edge)
+                    #endif
                 }
             }
             .overlay {
@@ -174,6 +203,71 @@ private struct MapRoom: View {
             }
             .contentShape(Rectangle())
             .help(roomTitle(room))
+    }
+
+    private func badge(_ exit: WorldMap.Exit) -> some View {
+        Text(exit.direction.arrow + hex(exit.room))
+            .font(.caption2.monospaced().bold())
+            .foregroundStyle(.black)
+            .padding(.horizontal, 3)
+            .background(.yellow.opacity(0.85), in: Capsule())
+    }
+}
+
+/// The selected world's map filling the screen (iOS, tvOS), tiles at full
+/// thumbnail size (on iOS pinched to zoom, kept), scrolling both ways; it
+/// draws the rooms and lays out the map first.  A room chosen goes to `pick`.
+struct WorldMapScreen: View {
+    var model: ViewerModel
+    let pick: (Int) -> Void
+    /// The tiles' size (`WorldMapView.zoom`) once the last pinch ended.
+    @AppStorage("mapZoom") private var zoom = 1.0
+    /// The pinch going on (its magnification).
+    @State private var pinch = 1.0
+
+    private static let zooms = 0.25 ... 2.0
+
+    private var scale: Double {
+        min(max(zoom * pinch, Self.zooms.lowerBound), Self.zooms.upperBound)
+    }
+
+    var body: some View {
+        if let world = model.selectedWorld {
+            Group {
+                if !model.thumbnailsReady {
+                    ProgressView("Drawing the rooms…")
+                } else if let map = model.map(world) {
+                    GeometryReader { geo in
+                        ScrollViewReader { scroll in
+                            ScrollView(.vertical) {
+                                WorldMapView(model: model, world: world, map: map, zoom: scale,
+                                             width: geo.size.width - 32,
+                                             follow: { row, _ in scroll.scrollTo(row, anchor: .center); return true },
+                                             pick: pick)
+                                    .padding(.vertical)
+                                    .coordinateSpace(.named(WorldMapView.contents))
+                            }
+                            #if os(iOS)
+                            .simultaneousGesture(
+                                MagnifyGesture()
+                                    .onChanged { pinch = $0.magnification }
+                                    .onEnded { _ in
+                                        zoom = scale
+                                        pinch = 1
+                                    }
+                            )
+                            #endif
+                        }
+                    }
+                } else {
+                    ProgressView("Laying out the map…")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task(id: "\(world.id)#\(model.mode.rawValue)") {
+                await model.prepareRooms(world: world, withMap: true)
+            }
+        }
     }
 }
 
@@ -230,4 +324,23 @@ private struct FlowLayout: Layout {
         }
         return (origins, CGSize(width: right, height: y + rowHeight))
     }
+}
+
+#Preview {
+    @Previewable @State var model: ViewerModel = .preview()
+    Group {
+        if let world = model.selectedWorld {
+            if let map = model.map(world), model.thumbnailsReady {
+                WorldMapView(model: model, world: world, map: map, zoom: 0.5, width: 900) { _, _ in false }
+            } else {
+                ProgressView("Drawing the rooms…")
+                    .task {
+                        await model.prepareRooms(world: world, withMap: true)
+                    }
+            }
+        } else {
+            Text("No program disks in the resources")
+        }
+    }
+    .frame(width: 900, height: 900)
 }

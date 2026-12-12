@@ -58,12 +58,15 @@ struct TouchContentView: View {
 /// (`TouchMenu`, the game paused under it), the next tool (C S R), the
 /// keyboard (typed into the game).  A hardware keyboard types as the Mac's.
 ///
-/// Inspecting (not playing, from the menu): a swipe goes to the room next
-/// door, the game running on; a tap goes back to the player's room and plays.
+/// Inspecting (not playing, a room chosen on the map): a swipe goes to the
+/// room next door, the game running on; a tap goes back to the map, whose
+/// Close goes back to the player's room and plays.
 struct TouchGameView: View {
     @Bindable var model: ViewerModel
     @FocusState private var focus: Focus?
     @State private var showMenu = false
+    /// The map of the rooms is up (`WorldMapScreen`, full screen, from the menu).
+    @State private var showRooms = false
     /// Paused before the menu opened (the menu pauses the game).
     @State private var pausedBefore = false
     /// The drag's translation at its last change.
@@ -98,8 +101,9 @@ struct TouchGameView: View {
         // black behind it reaching under the keyboard.
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .onChange(of: showMenu) {
-            if showMenu {
+        .fullScreenCover(isPresented: $showRooms) { rooms }
+        .onChange(of: showMenu || showRooms) { _, open in
+            if open {
                 pausedBefore = model.paused
                 model.releaseKeys()
                 model.paused = true
@@ -168,7 +172,7 @@ struct TouchGameView: View {
 
     private func tapped() {
         if !model.playing {
-            model.playing = true                    // back to the player's room
+            showRooms = true                        // back to the map
         } else if model.inLoader {
             tap(0x8D)                               // Return
         } else if !touchMouse {
@@ -272,12 +276,34 @@ struct TouchGameView: View {
         if !model.playing {
             VStack(alignment: .leading, spacing: 4) {
                 Label("Inspecting " + roomTitle(model.selectedRoom), systemImage: "eye")
-                Text("Swipe: the room next door · Tap: back to the game")
+                Text("Swipe: the room next door · Tap: back to the map")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding()
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
             .padding()
+        }
+    }
+
+    /// The selected world's map, full screen, pinch to zoom; a room chosen
+    /// is inspected, the game running on; Close goes back to the game.
+    private var rooms: some View {
+        NavigationStack {
+            WorldMapScreen(model: model) { r in
+                model.playing = false
+                model.show(room: r)
+                showRooms = false
+            }
+            .navigationTitle((model.selectedWorld?.name ?? "") + " – Rooms")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Close", systemImage: "xmark") {
+                        if !model.playing { model.playing = true }
+                        showRooms = false
+                    }
+                }
+            }
         }
     }
 
@@ -287,7 +313,12 @@ struct TouchGameView: View {
             Color.black.opacity(0.4)
                 .ignoresSafeArea()
                 .onTapGesture { showMenu = false }
-            TouchMenu(model: model, typeKey: tap) { showMenu = false }
+            TouchMenu(model: model, typeKey: tap) {
+                showMenu = false
+            } inspectRooms: {
+                showMenu = false
+                showRooms = true
+            }
                 .frame(maxWidth: 420)
                 .clipShape(RoundedRectangle(cornerRadius: 24))
                 .padding()
@@ -304,6 +335,8 @@ struct TouchMenu: View {
     /// Types a key into the game (as a tap does).
     let typeKey: (UInt8) -> Void
     let close: () -> Void
+    /// Closes the menu and opens the map of the rooms.
+    let inspectRooms: () -> Void
     @AppStorage("touchMouse") private var touchMouse = true
 
     var body: some View {
@@ -319,26 +352,20 @@ struct TouchMenu: View {
                     } label: {
                         Label("Levels", systemImage: "building.2")
                     }
-                    NavigationLink {
-                        TouchRooms(model: model, done: close)
-                    } label: {
-                        Label("Inspect Rooms", systemImage: "square.grid.3x3")
-                    }
-                    Button("Inspect This Room", systemImage: "eye") {
-                        model.playing = false
-                        close()
-                    }
+                    Button("Inspect Rooms", systemImage: "map", action: inspectRooms)
                     Button("Restart World", systemImage: "arrow.counterclockwise") {
                         model.restartGame()
                         model.playing = true
                         close()
                     }
                 }
+                .tint(.primary)
                 Section("The Game's Keys") {
                     key("Esc – the Game's Menu", "escape", 0x9B)
                     key("? – Help", "questionmark", 0xBF)
                     key("Ctrl-S – Sound On or Off", "speaker.wave.2", 0x93)
                 }
+                .tint(.primary)
                 Section("Display") {
                     Picker(selection: $model.mode) {
                         ForEach(Screen.Style.allCases) { Text($0.rawValue).tag($0) }
@@ -375,6 +402,7 @@ struct TouchMenu: View {
                         model.choosingDisks = true
                     }
                 }
+                .tint(.primary)
             }
             .navigationTitle(model.selectedWorld?.name ?? "Robot Odyssey")
             .navigationBarTitleDisplayMode(.inline)
@@ -416,6 +444,7 @@ struct TouchLevels: View {
                         }
                     }
                 }
+                .tint(.primary)
             }
             if !model.messages.isEmpty {
                 Section("Notes") {
@@ -427,34 +456,6 @@ struct TouchLevels: View {
     }
 }
 
-/// The selected world's rooms (with Empty Rooms, all of them); one chosen
-/// is inspected, the game running on.
-struct TouchRooms: View {
-    var model: ViewerModel
-    let done: () -> Void
-
-    var body: some View {
-        if let world = model.selectedWorld {
-            let rooms = (0 ..< World.roomCount).filter {
-                model.showEmptyRooms || world.isRoomUsed($0) || world.codeRooms[$0] != nil
-            }
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
-                    ForEach(rooms, id: \.self) { r in
-                        Button {
-                            model.playing = false
-                            model.show(room: r)
-                            done()
-                        } label: {
-                            RoomCell(model: model, world: world, room: r)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding()
-            }
-            .navigationTitle("Rooms")
-            .task(id: world.id) { await model.prepareRooms(world: world, withMap: false) }
-        }
-    }
+#Preview("Rooms") {
+    WorldMapScreen(model: .preview()) { _ in }
 }
