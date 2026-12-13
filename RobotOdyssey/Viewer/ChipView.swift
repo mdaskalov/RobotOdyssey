@@ -53,18 +53,6 @@ enum ChipNameText {
     }
 }
 
-/// The colours of the chip views: a byte on as the game's hot wires
-/// (orange), off grey, on a dark board like the game's screen.
-enum ChipColours {
-    static let on = Color.orange
-    static let off = Color(white: 0.42)
-    static let board = Color(white: 0.09)
-    static let line = Color(white: 0.85)
-    static let body = Color(white: 0.17)
-    static let label = Color(white: 0.62)
-    static func of(_ value: Int) -> Color { value != 0 ? on : off }
-}
-
 nonisolated extension ChipSlot {
     /// "1-2 in, 3-8 out" by the chip table; "" if it doesn't say.
     var directionText: String {
@@ -595,14 +583,14 @@ struct ChipTurn: Hashable {
 /// One chip of a program laid out as a schematic (its nested chips as
 /// boxes): its 8 pins where the chip has them, 1-4 down the left and 8-5
 /// down the right (in by the chip table, else by how its nodes use them;
-/// the unused too), and its gates, flip-flops and nested chips in columns
-/// between them, each one column past the parts that feed it (the longest
-/// path from the inputs, the wires that go back – feedback – left out),
-/// each column ordered by where its wires come from and go to (barycentres,
-/// a few sweeps).  The wires are the parts' outputs and the nodes: each from
-/// an end (a box's port, a pin) to a byte it writes.  An end is kept by its
-/// owner, so that a box or a pin moved takes its wires along; and the way a
-/// part is turned follows where its wires go (`turns`).
+/// the unused too), and its gates, flip-flops and nested chips on a grid
+/// between them, placed and turned as a reverse burn places them in the
+/// prototype (`CircuitPlacer`): near what they are wired to, with the
+/// room's choices (a gate up or down, a flip-flop outputs up, a nested
+/// chip as it is).  The wires are the parts' outputs and the nodes: each
+/// from an end (a box's port, a pin) to a byte it writes.  An end is kept
+/// by its owner, so that a box moved takes its wires along; and the way a
+/// part lies follows where its wires go (`turns`).
 struct ChipLayout {
     /// Where a wire ends: a point in its owner's own frame (a box as laid
     /// out, unturned; a pin: its centre, zero) and the way the wire leaves
@@ -637,11 +625,31 @@ struct ChipLayout {
         func output(_ key: Int) -> End? { outputs.first { $0.key == key }.map { end($0.port) } }
         func end(_ port: Port) -> End { End(owner: id, point: port.point, facing: port.facing) }
 
-        /// The ways it can be turned, as laid out first: a nested chip and
-        /// a NOT gate turned only, the others also mirrored.
+        /// The ways it can lie, as the prototype's parts in the room can: a
+        /// gate up or down (outputs up first), its inputs either way round
+        /// (not a NOT's); a flip-flop outputs up; a nested chip as laid out.
         var turns: [ChipTurn] {
-            let mirrored = part.kind != .chip && part.kind != .not
-            return (0 ..< 4).flatMap { q in (mirrored ? [false, true] : [false]).map { ChipTurn(quarter: q, flipped: $0) } }
+            switch part.kind {
+            case .chip: [ChipTurn()]
+            case .flipFlop: [ChipTurn(quarter: 3)]
+            case .not: [ChipTurn(quarter: 3), ChipTurn(quarter: 1)]
+            default: [3, 1].flatMap { q in [false, true].map { ChipTurn(quarter: q, flipped: $0) } }
+            }
+        }
+
+        /// Its ports, inputs then outputs: the placer's (`CircuitPlacer`) order.
+        var ports: [Port] { inputs.map(\.port) + outputs.map(\.port) }
+
+        /// The placer's shapes: `turns`, its ports from its centre.
+        var shapes: [CircuitPlacer.Shape] {
+            turns.map { turn in
+                let size = turn.size(frame.size), t = turn.transform(frame.size)
+                return CircuitPlacer.Shape(size: size, ports: ports.map { port in
+                    let p = port.point.applying(t)
+                    return CircuitPlacer.Port(offset: CGVector(dx: p.x - size.width / 2, dy: p.y - size.height / 2),
+                                              facing: turn.apply(port.facing))
+                })
+            }
         }
     }
 
@@ -656,8 +664,10 @@ struct ChipLayout {
         var left: Bool { number <= 4 }
         /// A wire leaves a pin into the board.
         var end: End { End(owner: byte, point: .zero, facing: CGVector(dx: left ? 1 : -1, dy: 0)) }
-        /// As laid out: its wires leave it into the board; else any way.
-        var turns: [ChipTurn] { (0 ..< 4).map { ChipTurn(quarter: ((left ? 0 : 2) + $0) % 4) } }
+        /// The placer's (`CircuitPlacer`) fixed point.
+        var anchor: CircuitPlacer.Anchor { CircuitPlacer.Anchor(point: point, facing: end.facing) }
+        /// Its wires leave it into the board.
+        var turns: [ChipTurn] { [ChipTurn(quarter: left ? 0 : 2)] }
     }
 
     struct Wire: Identifiable {
@@ -668,27 +678,26 @@ struct ChipLayout {
         let byte: Int
     }
 
-    /// A wire seen from one of its ends (`mine`): its other end, and how
-    /// much the way it leaves counts (from an output double).
-    struct Tie {
-        let mine: End
-        let far: End
-        let weight: CGFloat
-    }
-
     private(set) var size = CGSize(width: 200, height: 120)
     private(set) var boxes: [Box] = []
     private(set) var pins: [Pin] = []
     private(set) var wires: [Wire] = []
-    /// The wires at each box and pin, by its id.
-    private(set) var ties: [Int: [Tie]] = [:]
+    /// How each box lies as laid out (by id).
+    private(set) var laidTurns: [Int: ChipTurn] = [:]
+    /// The placer's boxes (in `boxes`' order) and wires, for `turns`.
+    private var items: [CircuitPlacer.Item] = []
+    private var placerWires: [CircuitPlacer.Wire] = []
+    private let orientCache = ChipOrientCache()
     /// Bytes written that are no port here (in the listing, not drawn).
     private(set) var loose = 0
 
     static let margin: CGFloat = 28
     static let pinColumn: CGFloat = 46
-    static let columnGap: CGFloat = 96
-    static let rowGap: CGFloat = 26
+    /// The placer's cells: room for a gate up or down and the wires around it.
+    static let cell = CGSize(width: 88, height: 84)
+    /// The placer's costs (points): stubs of 16, a wire turned back past
+    /// its port as 90 of length, a crossing as 70.
+    static let costs = CircuitPlacer.Costs(stub: 16, back: 90, crossing: 70)
 
     /// The middle of the pins' rows (both sides have them over the same height).
     var middle: CGFloat {
@@ -732,125 +741,7 @@ struct ChipLayout {
             if b.part.kind == .chip { for p in b.outputs { outputOf[p.key] = i } }
         }
 
-        // The graph between boxes, for the columns.
-        let n = boxes.count
-        var successors = Array(repeating: [Int](), count: n), fed = Set<Int>()
-        let inputBytes = Set(pins.filter { $0.input == true }.map(\.byte))
-        for (u, p) in parts.enumerated() {
-            for list in p.outputs { for b in list { if let v = inputOf[b] { successors[u].append(v) } } }
-        }
-        for node in nodes {
-            let s = node.inputs[0]
-            for b in node.outputs.joined() {
-                guard let v = inputOf[b] else { continue }
-                if let u = outputOf[s] { successors[u].append(v) } else if inputBytes.contains(s) { fed.insert(v) }
-            }
-        }
-        // Depth first from the parts the inputs feed: what reaches back is feedback.
-        var state = Array(repeating: 0, count: n), finished: [Int] = [], back = Set<Int>()
-        func visit(_ u: Int) {
-            state[u] = 1
-            for v in successors[u] {
-                if state[v] == 0 { visit(v) } else if state[v] == 1 { back.insert(u * n + v) }
-            }
-            state[u] = 2
-            finished.append(u)
-        }
-        for u in (0 ..< n).filter({ fed.contains($0) }) + (0 ..< n).filter({ !fed.contains($0) }) where state[u] == 0 {
-            visit(u)
-        }
-        var layer = Array(repeating: 0, count: n)
-        for u in finished.reversed() {
-            for v in successors[u] where !back.contains(u * n + v) { layer[v] = max(layer[v], layer[u] + 1) }
-        }
-        // A part nothing feeds goes next to the first it feeds.
-        var predecessors = Array(repeating: [Int](), count: n)
-        for u in 0 ..< n { for v in successors[u] where !back.contains(u * n + v) { predecessors[v].append(u) } }
-        for u in finished where predecessors[u].isEmpty && !fed.contains(u) {
-            let next = successors[u].filter { !back.contains(u * n + $0) }.map { layer[$0] }
-            if let first = next.min(), first > 0 { layer[u] = first - 1 }
-        }
-
-        // Columns, ordered by barycentre; the pins in 4 rows a side.
-        let columns = (layer.max() ?? -1) + 1
-        var column = (0 ..< columns).map { c in (0 ..< n).filter { layer[$0] == c } }
-        var x = Self.margin + Self.pinColumn
-        var columnX: [CGFloat] = []
-        for c in 0 ..< columns {
-            columnX.append(x)
-            let width = column[c].map { boxes[$0].frame.width }.max() ?? 0
-            x += width + Self.columnGap
-        }
-        let right = columns == 0 ? x + 80 : x - Self.columnGap + 70
-        let tallest = column.map { c in c.reduce(0) { $0 + boxes[$1].frame.height + Self.rowGap } }.max() ?? 0
-        let height = max(tallest, 4 * 44)
-        for k in pins.indices {
-            let row = CGFloat(pins[k].left ? pins[k].number - 1 : 8 - pins[k].number)
-            pins[k].point = CGPoint(x: pins[k].left ? Self.margin + 10 : right, y: Self.margin + (row + 0.5) * height / 4)
-        }
-        for c in 0 ..< columns {
-            var y = Self.margin + (height - column[c].reduce(0) { $0 + boxes[$1].frame.height + Self.rowGap } + Self.rowGap) / 2
-            for i in column[c] {
-                boxes[i].frame.origin = CGPoint(x: columnX[c], y: y)
-                y += boxes[i].frame.height + Self.rowGap
-            }
-        }
-        let pinY = Dictionary(uniqueKeysWithValues: pins.map { ($0.byte, $0.point.y) })
-        // Where each box's wires come from and go to (box centres, pins).
-        var incoming = Array(repeating: [(box: Int?, byte: Int)](), count: n)
-        var outgoing = Array(repeating: [(box: Int?, byte: Int)](), count: n)
-        for (u, p) in parts.enumerated() {
-            for b in p.outputs.joined() {
-                if let v = inputOf[b] {
-                    if !back.contains(u * n + v) { incoming[v].append((u, b)); outgoing[u].append((v, b)) }
-                } else if pinY[b] != nil { outgoing[u].append((nil, b)) }
-            }
-        }
-        for node in nodes {
-            let s = node.inputs[0]
-            for b in node.outputs.joined() {
-                let u = outputOf[s], v = inputOf[b]
-                if let v, let u, !back.contains(u * n + v) { incoming[v].append((u, b)); outgoing[u].append((v, b)) }
-                if let v, u == nil, pinY[s] != nil { incoming[v].append((nil, s)) }
-                if let u, v == nil, pinY[b] != nil { outgoing[u].append((nil, b)) }
-            }
-        }
-        func centre(_ end: (box: Int?, byte: Int)) -> CGFloat? {
-            if let b = end.box { return boxes[b].frame.midY }
-            return pinY[end.byte]
-        }
-        for sweep in 0 ..< 6 {
-            let forward = sweep % 2 == 0
-            for c in forward ? Array(0 ..< columns) : Array((0 ..< columns).reversed()) {
-                let wanted = column[c].map { i -> CGFloat in
-                    let ys = (forward ? incoming[i] : outgoing[i]).compactMap(centre)
-                    return ys.isEmpty ? boxes[i].frame.midY : ys.reduce(0, +) / CGFloat(ys.count)
-                }
-                let order = column[c].indices.sorted { wanted[$0] < wanted[$1] || (wanted[$0] == wanted[$1] && $0 < $1) }
-                column[c] = order.map { column[c][$0] }
-                let want = order.map { wanted[$0] }
-                // Each as near as it wants, below the one before it, then the column moved to fit best.
-                var bottom = -CGFloat.infinity, shift: CGFloat = 0
-                for (k, i) in column[c].enumerated() {
-                    let h = boxes[i].frame.height
-                    let y = max(want[k] - h / 2, bottom + Self.rowGap)
-                    boxes[i].frame.origin.y = y
-                    bottom = y + h
-                    shift += want[k] - (y + h / 2)
-                }
-                if !column[c].isEmpty {
-                    shift /= CGFloat(column[c].count)
-                    for i in column[c] { boxes[i].frame.origin.y += shift }
-                }
-            }
-        }
-        // All of it below the margin.
-        let top = (boxes.map(\.frame.minY) + pins.map(\.point.y)).min() ?? Self.margin
-        let dy = Self.margin + 8 - top
-        for i in boxes.indices { boxes[i].frame.origin.y += dy }
-        for k in pins.indices { pins[k].point.y += dy }
-
-        // The wires.
+        // The wires, their ends in their owners' own frames.
         var wires: [Wire] = [], loose = 0
         let pinEnd = Dictionary(uniqueKeysWithValues: pins.map { ($0.byte, $0.end) })
         func target(_ b: Int) -> End? {
@@ -880,10 +771,44 @@ struct ChipLayout {
             }
             for b in node.outputs[0] { add(from, b) }
         }
-        var ties: [Int: [Tie]] = [:]
-        for w in wires where w.from.owner != w.to.owner {
-            ties[w.from.owner, default: []].append(Tie(mine: w.from, far: w.to, weight: 2))
-            ties[w.to.owner, default: []].append(Tie(mine: w.to, far: w.from, weight: 1))
+
+        // The grid: cells for half as many again as the boxes take, at
+        // least 3 rows, wider than high; the pins in 4 rows a side over it.
+        let units = boxes.reduce(0) { n, b in
+            let s = b.turns[0].size(b.frame.size)
+            return n + Int((s.width / Self.cell.width - 0.05).rounded(.up)) * Int((s.height / Self.cell.height - 0.05).rounded(.up))
+        }
+        let cells = max(6, units * 3 / 2 + 1)
+        let rows = max(3, Int((Double(cells) / 1.8).squareRoot().rounded()))
+        let columns = max(2, (cells + rows - 1) / rows)
+        let origin = CGPoint(x: Self.margin + Self.pinColumn + 8, y: Self.margin + 8)
+        let height = CGFloat(rows) * Self.cell.height
+        let right = origin.x + CGFloat(columns) * Self.cell.width + 30
+        for k in pins.indices {
+            let row = CGFloat(pins[k].left ? pins[k].number - 1 : 8 - pins[k].number)
+            pins[k].point = CGPoint(x: pins[k].left ? Self.margin + 10 : right, y: origin.y + (row + 0.5) * height / 4)
+        }
+
+        // Placed as the room's prototype is (`CircuitPlacer`).
+        let boxIndex = Dictionary(uniqueKeysWithValues: boxes.enumerated().map { ($1.id, $0) })
+        let pinIndex = Dictionary(uniqueKeysWithValues: pins.enumerated().map { ($1.byte, $0) })
+        func placerEnd(_ e: End) -> CircuitPlacer.End? {
+            if let i = boxIndex[e.owner] {
+                return boxes[i].ports.firstIndex { $0.point == e.point && $0.facing == e.facing }.map { .item(i, $0) }
+            }
+            return pinIndex[e.owner].map { .anchor($0) }
+        }
+        let items = boxes.map { CircuitPlacer.Item(shapes: $0.shapes) }
+        let placerWires = wires.compactMap { w in
+            placerEnd(w.from).flatMap { a in placerEnd(w.to).map { CircuitPlacer.Wire(a: a, b: $0, net: w.byte) } }
+        }
+        let grid = CircuitPlacer.Grid(origin: origin, cell: Self.cell, columns: columns, rows: rows)
+        let placement = CircuitPlacer(items: items, anchors: pins.map(\.anchor), wires: placerWires, grid: grid, costs: Self.costs).place()
+        var laidTurns: [Int: ChipTurn] = [:]
+        for i in boxes.indices {
+            let c = placement.centres[i]
+            boxes[i].frame.origin = CGPoint(x: c.x - boxes[i].frame.width / 2, y: c.y - boxes[i].frame.height / 2)
+            laidTurns[boxes[i].id] = boxes[i].turns[placement.shapes[i]]
         }
 
         let maxX = max(right, boxes.map(\.frame.maxX).max() ?? 0) + Self.margin + 14
@@ -892,7 +817,9 @@ struct ChipLayout {
         self.boxes = boxes
         self.pins = pins
         self.wires = wires
-        self.ties = ties
+        self.laidTurns = laidTurns
+        self.items = items
+        self.placerWires = placerWires
         self.loose = loose
     }
 
@@ -937,55 +864,36 @@ struct ChipLayout {
         }
     }
 
-    /// How each box is turned and each pin's wires leave it, the boxes'
-    /// centres and the pins where `places` has them (by id).  Of the turns
-    /// a box can take (`Box.turns`), the one with the fewest wires leaving
-    /// a port backwards – away from the way the port faces –, those from
-    /// its outputs counting double; then the one its wires bend least
-    /// from; a tie keeps it as laid out.  A pin likewise (`Pin.turns`).
-    /// Two rounds: first towards the centres of what is at the wires'
-    /// other ends, then towards their ports as the first round turned them.
+    /// How each box lies with the boxes' centres and the pins where
+    /// `places` has them (by id): the placer's turns (`CircuitPlacer.orient`)
+    /// from those it laid them out with, the wires' length and crossings
+    /// as it counts them.  The last answer kept (a hover draws again).
     func turns(at places: [Int: CGPoint]) -> [Int: ChipTurn] {
-        var boxOf: [Int: Box] = [:], pinOf: [Int: Pin] = [:]
-        for b in boxes { boxOf[b.id] = b }
-        for p in pins { pinOf[p.id] = p }
-        /// Where `end` is and the way it faces with its owner turned `turn`.
-        func port(_ end: End, _ turn: ChipTurn) -> (point: CGPoint, facing: CGVector)? {
-            guard let at = places[end.owner] else { return nil }
-            guard let box = boxOf[end.owner] else { return (at, turn.direction) }
-            let size = box.frame.size, turned = turn.size(size)
-            let p = end.point.applying(turn.transform(size))
-            return (CGPoint(x: at.x - turned.width / 2 + p.x, y: at.y - turned.height / 2 + p.y), turn.apply(end.facing))
-        }
-        func choices(_ id: Int) -> [ChipTurn] { boxOf[id]?.turns ?? pinOf[id]?.turns ?? [ChipTurn()] }
+        let centres = boxes.map { places[$0.id] ?? CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let anchors = pins.map { CircuitPlacer.Anchor(point: places[$0.id] ?? $0.point, facing: $0.anchor.facing) }
+        let key = centres.flatMap { [$0.x, $0.y] } + anchors.flatMap { [$0.point.x, $0.point.y] }
+        if let kept = orientCache.answer(key) { return kept }
+        let grid = CircuitPlacer.Grid(origin: .zero, cell: Self.cell, columns: 1, rows: 1)
+        let placer = CircuitPlacer(items: items, anchors: anchors, wires: placerWires, grid: grid, costs: Self.costs)
+        let start = boxes.map { b in b.turns.firstIndex(of: laidTurns[b.id] ?? b.turns[0]) ?? 0 }
+        let shapes = placer.orient(centres: centres, shapes: start)
         var turns: [Int: ChipTurn] = [:]
-        for round in 0 ..< 2 {
-            var next: [Int: ChipTurn] = [:]
-            for (id, ties) in ties {
-                let options = choices(id)
-                var best = options[0], least = CGFloat.infinity
-                for (k, turn) in options.enumerated() {
-                    var cost: CGFloat = k == 0 ? 0 : 0.001
-                    for tie in ties {
-                        guard let mine = port(tie.mine, turn) else { continue }
-                        let far = round == 0 ? places[tie.far.owner]
-                            : port(tie.far, turns[tie.far.owner] ?? choices(tie.far.owner)[0])?.point
-                        guard let far else { continue }
-                        let dx = far.x - mine.point.x, dy = far.y - mine.point.y, length = hypot(dx, dy)
-                        guard length > 1 else { continue }
-                        let cos = (mine.facing.dx * dx + mine.facing.dy * dy) / length
-                        cost += tie.weight * ((cos < -0.05 ? 4 : 0) + (1 - cos) / 2)
-                    }
-                    if cost < least {
-                        least = cost
-                        best = turn
-                    }
-                }
-                next[id] = best
-            }
-            turns = next
-        }
+        for (b, s) in zip(boxes, shapes) { turns[b.id] = b.turns[s] }
+        orientCache.keep(key, turns)
         return turns
+    }
+}
+
+/// `ChipLayout.turns`' last answer.
+final class ChipOrientCache {
+    private var key: [CGFloat] = []
+    private var value: [Int: ChipTurn] = [:]
+
+    func answer(_ key: [CGFloat]) -> [Int: ChipTurn]? { key == self.key ? value : nil }
+
+    func keep(_ key: [CGFloat], _ value: [Int: ChipTurn]) {
+        self.key = key
+        self.value = value
     }
 }
 
@@ -996,11 +904,12 @@ struct ChipLayout {
 /// or pin under the pointer and the part chosen show their wires; a click
 /// chooses a part, opens a nested chip, switches a pin of `settable`
 /// (others ignore it); a drag moves a part (`moves`, by id, from where
-/// the layout has it), the pins stay where the layout has them.  The
+/// the layout has it), the pins stay at the sides, outside the parts.  The
 /// board keeps the pins in the middle of its height (at least the view's),
-/// growing up and down as parts go beyond; while a part is dragged what
-/// is in view stays where it is, unless the part goes over the top: then
-/// the view scrolls along with it.  Fits the space it has (between half
+/// growing up and down as parts go beyond, and left and right as they go
+/// past the pins (the pins move out with them); while a part is dragged
+/// what is in view stays where it is, unless the part goes over the top or
+/// out of view left or right: then the view scrolls along with it.  Fits the space it has (between half
 /// and one and a half times), then by `zoom`; scrolls if larger.
 private struct ChipSchematic: View {
     let slot: ChipSlot
@@ -1050,15 +959,17 @@ private struct ChipSchematic: View {
         var parts: [Part] = []
         var pins: [Pin] = []
         var size = CGSize.zero
-        /// How far down from the layout everything is (the room above it).
+        /// How far down and right from the layout everything is (the room above and left of it).
         var shift: CGFloat = 0
+        var shiftX: CGFloat = 0
         private var partIndex: [Int: Int] = [:], pinIndex: [Int: Int] = [:]
 
-        init(parts: [Part], pins: [Pin], size: CGSize, shift: CGFloat) {
+        init(parts: [Part], pins: [Pin], size: CGSize, shift: CGFloat, shiftX: CGFloat) {
             self.parts = parts
             self.pins = pins
             self.size = size
             self.shift = shift
+            self.shiftX = shiftX
             for (i, p) in parts.enumerated() { partIndex[p.id] = i }
             for (i, p) in pins.enumerated() { pinIndex[p.id] = i }
         }
@@ -1077,7 +988,8 @@ private struct ChipSchematic: View {
     /// The parts where they are moved to and the pins, spread over a view of
     /// `view` (in the layout's units) where it is narrower – the pins 5-8 at
     /// its right edge, the parts centred between; where wider as they are
-    /// (and it scrolls, growing to the right) –, the pins in the middle of
+    /// (and it scrolls) –, each side's pins a pin column outside the parts
+    /// furthest out that way (the board grows left and right), the pins in the middle of
     /// the height, as much room above them as below (at least half the
     /// view's height each, more where a part goes further), then turned.
     private func placed(in view: CGSize) -> Placed {
@@ -1090,22 +1002,27 @@ private struct ChipSchematic: View {
         for p in layout.pins { places[p.id] = p.point }
         let half = Dictionary(uniqueKeysWithValues: layout.boxes.map { ($0.id, max($0.frame.width, $0.frame.height) / 2) })
         let m = ChipLayout.margin
-        let ends = places.map { id, p in CGPoint(x: p.x + (half[id] ?? 0), y: p.y + (half[id] ?? 0)) }
-        let width = max(layout.size.width, (ends.map(\.x).max() ?? 0) + m + 14)
+        // The pins stay outside the parts, a pin column from them: the board grows left and right.
+        let laidLeft = layout.pins.filter(\.left).map(\.point.x).min() ?? m + 10
+        let laidRight = layout.pins.filter { !$0.left }.map(\.point.x).max() ?? layout.size.width - m - 14
+        let leftPins = min(laidLeft, (layout.boxes.map { places[$0.id]!.x - half[$0.id]! }.min() ?? .infinity) - ChipLayout.pinColumn)
+        let rightPins = max(laidRight, (layout.boxes.map { places[$0.id]!.x + half[$0.id]! }.max() ?? -.infinity) + ChipLayout.pinColumn)
+        let width = rightPins - leftPins + 2 * m + 24
         let dx = max(view.width - width, 0)
+        let shiftX = m + 10 - leftPins
         let middle = layout.middle
         let above = (places.map { id, p in middle - p.y + (half[id] ?? 0) }.max() ?? 0) + m + 8
         let below = (places.map { id, p in p.y + (half[id] ?? 0) - middle }.max() ?? 0) + m + 24
         let reach = max(above, below, layout.balancedHeight / 2, view.height / 2)
         let shift = reach - middle
-        for b in layout.boxes { places[b.id]!.x += dx / 2; places[b.id]!.y += shift }
-        for p in layout.pins { places[p.id]!.x += p.left ? 0 : dx; places[p.id]!.y += shift }
+        for b in layout.boxes { places[b.id]!.x += shiftX + dx / 2; places[b.id]!.y += shift }
+        for p in layout.pins { places[p.id]!.x = (p.left ? leftPins : rightPins + dx) + shiftX; places[p.id]!.y += shift }
         let size = CGSize(width: width + dx, height: 2 * reach)
         let turns = layout.turns(at: places)
         return Placed(parts: layout.boxes.map { Placed.Part($0, centre: places[$0.id]!, turn: turns[$0.id] ?? ChipTurn()) },
                       pins: layout.pins.map { Placed.Pin(pin: $0, point: places[$0.id]!,
                                                          facing: (turns[$0.id] ?? $0.turns[0]).direction) },
-                      size: size, shift: shift)
+                      size: size, shift: shift, shiftX: shiftX)
     }
 
     var body: some View {
@@ -1140,13 +1057,18 @@ private struct ChipSchematic: View {
             }
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { offset = $1 }
-            .onChange(of: [placed.shift, dragged?.frame.minY ?? 0]) { old, new in
-                guard dragged != nil else { return }
-                // What is in view stays (the board grew or shrank above it), but not the part dragged over the top.
+            .onChange(of: [placed.shift, dragged?.frame.minY ?? 0, placed.shiftX, dragged?.frame.minX ?? 0, dragged?.frame.maxX ?? 0]) { old, new in
+                guard let dragged else { return }
+                // What is in view stays (the board grew or shrank above or left of it), but not the
+                // part dragged over the top, or out of view left or right: the view goes along.
                 var y = offset.y + (new[0] - old[0]) * scale
                 y = min(y, (new[1] - ChipLayout.margin) * scale)
                 y = max(min(y, placed.size.height * scale - geo.size.height), 0)
-                if abs(y - offset.y) > 0.5 { position.scrollTo(x: offset.x, y: y) }
+                var x = offset.x + (new[2] - old[2]) * scale
+                x = max(x, (dragged.frame.maxX + ChipLayout.pinColumn) * scale - geo.size.width)
+                x = min(x, (dragged.frame.minX - ChipLayout.pinColumn) * scale)
+                x = max(min(x, placed.size.width * scale - geo.size.width), 0)
+                if abs(y - offset.y) > 0.5 || abs(x - offset.x) > 0.5 { position.scrollTo(x: x, y: y) }
             }
         }
         .coordinateSpace(.named(Self.space))
@@ -1162,8 +1084,7 @@ private struct ChipSchematic: View {
         return placed.parts.first { $0.frame.insetBy(dx: -4, dy: -4).contains(q) }?.id
     }
 
-    /// Moves the part the drag began on, no further left than the board's
-    /// edge (up and down the board grows); one begun on a pin (or nothing)
+    /// Moves the part the drag began on, any way (the board grows); one begun on a pin (or nothing)
     /// moves nothing.  `g` is in the view's space, the board scrolled by `offset`.
     private func move(_ g: DragGesture.Value, scale: CGFloat, _ placed: Placed) {
         if drag == nil {
@@ -1173,21 +1094,25 @@ private struct ChipSchematic: View {
             drag = (id, moves[id] ?? .zero)
             hovered = id
         }
-        guard let drag, let base = layout.centre(of: drag.id) else { return }
-        let low = layout.boxes.first { $0.id == drag.id }.map { 4 + max($0.frame.width, $0.frame.height) / 2 } ?? 4
-        moves[drag.id] = CGSize(width: max(drag.from.width + g.translation.width / scale, low - base.x),
+        guard let drag else { return }
+        moves[drag.id] = CGSize(width: drag.from.width + g.translation.width / scale,
                                 height: drag.from.height + g.translation.height / scale)
     }
 
     private func draw(_ placed: Placed, _ ctx: inout GraphicsContext) {
         let focus = hovered ?? chosen
         let lit = { (w: ChipLayout.Wire) in focus != nil && (w.from.owner == focus || w.to.owner == focus) }
+        // Routed together, clear of each other (a byte's wires one net), whatever is lit.
+        let routes = Self.router.routeAll(layout.wires.map { w in
+            WireRouter.Ends(a: placed.point(w.from), da: Self.direction(placed.facing(w.from)),
+                            b: placed.point(w.to), db: Self.direction(placed.facing(w.to)), net: w.byte)
+        })
         // Off wires under on ones, the focused part's on top.
-        for w in layout.wires.sorted(by: { order($0, lit($0)) < order($1, lit($1)) }) {
+        for (w, route) in zip(layout.wires, routes).sorted(by: { order($0.0, lit($0.0)) < order($1.0, lit($1.0)) }) {
             let on = slot.value(w.byte) != 0
             let colour = lit(w) ? (on ? ChipColours.on : Color.accentColor) : ChipColours.of(slot.value(w.byte))
             let to = placed.point(w.to)
-            ctx.stroke(path(from: placed.point(w.from), placed.facing(w.from), to: to, placed.facing(w.to)),
+            ctx.stroke(path(route),
                        with: .color(colour.opacity(focus == nil || lit(w) ? 1 : 0.55)),
                        style: StrokeStyle(lineWidth: lit(w) ? 2.4 : on ? 1.8 : 1.2, lineCap: .round))
             ctx.fill(Path(ellipseIn: CGRect(x: to.x - 2, y: to.y - 2, width: 4, height: 4)), with: .color(colour))
@@ -1202,26 +1127,30 @@ private struct ChipSchematic: View {
 
     private func order(_ w: ChipLayout.Wire, _ lit: Bool) -> Int { lit ? 2 : slot.value(w.byte) }
 
-    /// A wire leaving `from` the way `out` and coming into `to` from the way
-    /// `into` (the way that end faces); round the side – below ends facing
-    /// sideways, right of ends facing up or down – if each faces away from
-    /// the other.
-    private func path(from: CGPoint, _ out: CGVector, to: CGPoint, _ into: CGVector) -> Path {
-        func step(_ p: CGPoint, _ v: CGVector, _ k: CGFloat) -> CGPoint { CGPoint(x: p.x + v.dx * k, y: p.y + v.dy * k) }
-        let delta = CGVector(dx: to.x - from.x, dy: to.y - from.y)
-        let ahead = out.dx * delta.dx + out.dy * delta.dy, behind = into.dx * delta.dx + into.dy * delta.dy
+    /// The chip view's routing (the room's wires' router, `WireRouter`):
+    /// stubs of 16, a bend as 20 of length, off other wires by 6.
+    private static let router = WireRouter(stubX: 16, stubY: 16, bendCost: 20, gapX: 6, gapY: 6)
+
+    /// The way an end faces (zero: any).  In the view's coordinates (y
+    /// down) a direction is only its step: `.up` goes down.
+    private static func direction(_ v: CGVector) -> PinDirection {
+        v.dx > 0.5 ? .right : v.dx < -0.5 ? .left : v.dy > 0.5 ? .up : v.dy < -0.5 ? .down : .none
+    }
+
+    /// A wire along `points` (`router`'s), its corners rounded.
+    private func path(_ points: [CGPoint]) -> Path {
         var p = Path()
-        p.move(to: from)
-        if abs(out.dx + into.dx) < 0.01 && abs(out.dy + into.dy) < 0.01 && ahead <= 4 {
-            let sideways = abs(out.dx) > 0.5
-            let level = sideways ? max(from.y, to.y) + 30 : max(from.x, to.x) + 30
-            func round(_ q: CGPoint) -> CGPoint { sideways ? CGPoint(x: q.x, y: level) : CGPoint(x: level, y: q.y) }
-            let a = step(from, out, 30), b = step(to, into, 30)
-            p.addCurve(to: round(step(from, out, 18)), control1: a, control2: round(a))
-            p.addLine(to: round(step(to, into, 18)))
-            p.addCurve(to: to, control1: round(b), control2: b)
-        } else {
-            p.addCurve(to: to, control1: step(from, out, max(24, abs(ahead) / 2)), control2: step(to, into, max(24, abs(behind) / 2)))
+        guard let first = points.first else { return p }
+        p.move(to: first)
+        for i in points.indices.dropFirst() {
+            if i < points.count - 1 {
+                // Round a corner by at most half its shorter segment.
+                let a = points[i - 1], c = points[i], b = points[i + 1]
+                let r = min(4, abs(c.x - a.x + c.y - a.y) / 2, abs(b.x - c.x + b.y - c.y) / 2)
+                p.addArc(tangent1End: c, tangent2End: b, radius: r)
+            } else {
+                p.addLine(to: points[i])
+            }
         }
         return p
     }
