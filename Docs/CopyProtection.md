@@ -7,8 +7,7 @@ check runs at boot and in the menu, the loader turns its result into a flag
 when it starts a world, and the worlds' main loops test the flag.
 
 The app passes both checks as an original disk does (see
-[In the app](#in-the-app)). Until 2026‑11‑01 the flag kept its value from
-the disk, $00, and the pen did nothing in *Play*.
+[In the app](#in-the-app)).
 
 This describes v1.0 and v1.1. v2.0 checks a different sector, and only in
 the menu (see [Version 2.0](#version-20)).
@@ -64,9 +63,8 @@ loader writes it, and only bit 7 counts:
 
 Every return to the loader is a boot, and every boot shifts its result into
 bit 7 of $03FE (`ROR`), so the `ASL` after a save takes the latest boot's
-result into the carry; the `ROR $9C4E` makes it the flag. (Until 2026‑11‑01
-this was an open question here: the `ASL` leaves $03FE shifted, but the next
-boot shifts it back in.)
+result into the carry; the `ROR $9C4E` makes it the flag (the `ASL` leaves
+$03FE shifted, but the next boot shifts it back in).
 
 ## What it disables
 
@@ -194,8 +192,7 @@ register on `$C08D` in read mode, then starts the next nibble at the next 1
 bit under the head (AppleWin's `LoadWriteProtect`). An emulator that turns
 the track's bits into nibbles once reads only E7s. The check then fails all
 10 tries, the flag is $00, and the pen solders nothing. Mariani passes.
-Apple2Kit passed only after it got bit slips (2026‑11‑17). Since then the
-check passes on the first try.
+Apple2Kit has bit slips, so the check passes on the first try.
 
 ## In the app
 

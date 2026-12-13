@@ -1,15 +1,15 @@
-# The codebase (branch `layers`, 2026‑11‑24)
+# The codebase
 
-An overview of the Swift sources: what each part does, how a room gets
-from the disks onto the canvas, and what was cleaned up. Details are in the
-other documents (README.md lists them).
+An overview of the Swift sources: what each part does and how a room gets
+from the disks onto the canvas. Details are in the other documents
+(README.md lists them).
 
 ## Packages and targets
 
 | | |
 |---|---|
 | `MOS6502` (github.com/mdaskalov/MOS6502) | the NMOS 6502: `CPU6502`, `call(_:stopAt:maxSteps:)` |
-| `Apple2Kit` (local `../Apple2Kit`) | the //e without ROMs (`Apple2Machine`): memory, language card, soft switches, video, speaker, mouse card, the shadow of the hi‑res pages, hooks and traced natives, `SymbolMap`/`RAM`, `HiresScreen`/`Screen`, `SpeakerRenderer`/`SpeakerStream` |
+| `Apple2Kit` (github.com/mdaskalov/Apple2Kit) | the //e without ROMs (`Apple2Machine`): memory, language card, soft switches, video, speaker, mouse card, disk images (`DiskSectors`: .dsk/.do/.po, .nib, .woz), hooks, natives and their layers, `SymbolMap`/`RAM`, `HiresScreen`/`Screen`, `SpeakerRenderer`/`SpeakerStream` |
 | `RobotOdyssey` (macOS) | everything in `RobotOdyssey/` |
 | `RobotOdysseyTouch` (iOS), `RobotOdysseyTV` (tvOS) | the same folder without the Mac's window, menus and panels (`ContentView`, `GameCommands`, `RobotOdyssey.swift`, `VolumeMenuItem`, `CurrentRoomPanel`, `ChipView`, `WorldMapView`, `WorldPanel`, `WorldView`), plus their own `*ContentView` on `ViewerModel` and `RoomCanvas` |
 
@@ -23,7 +23,7 @@ so those folders must not use SwiftUI.
 
 | File | |
 |---|---|
-| `DiskImage` | a .dsk: sectors, its role (a program side, a storage disk) |
+| `DiskPages` | the game's view of a disk, the kit's `DiskSectors` (any image the kit reads: .dsk/.do/.po, .nib, .woz): the loader's pages, MD5; its role (a program side, a storage disk) is in `GameCatalog` |
 | `GameCatalog` | the loader's file table: which segments make which world, chips, saved games |
 | `WorldBuilder` | builds the worlds of a `DiskSet` as the loader would (memory, bank 1, `CodeCheck`) |
 | `World` | one world's 64K + bank 1, read by name: objects, rooms, texts, wires, sprites, colour patterns, code rooms, what the player carries |
@@ -48,7 +48,7 @@ gets mapped).
 |---|---|
 | `Machine` | `Machine` (an `Apple2Machine` + natives, hooks, `PageLayers`, the drive), `DrawPhase` (finds a world's draw phase), `DrawnSprite`, `GameScreen` (a world after its start‑up code: draws rooms, makes loops) |
 | `GameLoop` | the main loop tick by tick, paced by cycles; the watched room, previews, the loader's hand‑over |
-| `PageLayers` | the canvas's layers of each page: the page (layer 0), the texts, the sprites' layer (1, Apple2Kit's byte layers); `PageFrame` (the page with its bytes' layers, the texts), `NativePage` |
+| `PageLayers` | the canvas's layers of each page: the page (layer 0), the texts (1), the wires (2), the sprites' layer (3, Apple2Kit's byte layers); `PageFrame` (the page with its bytes' layers, the texts, the wires), `NativePage` |
 | `DrawnText` | a text DRAW_TEXT / DRAW_BIG_TEXT / CHAR_OUT drew, laid out as the code lays it out (the texts) |
 | `Loader`, `DiskDrive` | the loader as 6502 code with natives for the boot ROM, RWTS and the copy checks; the drive and its disks |
 | `AppleMouse` | the mouse card as the game uses it |
@@ -64,20 +64,26 @@ the menu's draw in Swift in place of theirs.
 | `Natives` | `Native` (the list per variant), `CodeCheck` (which natives a world's code allows) |
 | `LoaderText` | CHAR_OUT's letters among the texts |
 | `MenuDrawing` | the menu's DRAW_PICTURE and XOR_BLOCK |
+| `CircuitPlacer` | where a circuit's parts go between its pins and how each lies (pass 1 places, pass 2 turns, moves and swaps for shorter, less crossed wires): the reverse burn's prototype and the chip view's schematic |
+| `WireRouting` | DRAW_WIRES / DRAW_SOLDER_WIRE / DRAW_CHIP_WIRE's wires: `PinDirection` (a pin's way out, by its sprite), `WireRouter` (orthogonal routing, the chip view's too), `DrawnWire` |
+| `ReverseBurn` | the Innovation Lab's burner in reverse (v2.0): BURN_BUTTON builds a chip's circuit in an empty prototype, BURN_FLASH flashes its body (Engine.md, *Reverse burning*) |
 
-DRAW_TEXT (big text too), DRAW_SPRITE_COLOUR and the robot drawing are
+DRAW_TEXT (big text too), DRAW_SPRITE_COLOUR, the robot and the wire drawing are
 declared in `Natives`, each with its layer (`Native.layer`); the texts are
 `DrawnText`, the layers `PageLayers` (names, and `screen(_:hiding:)` for the
 sidebar's eye buttons).
 
 **Viewer/** – SwiftUI. `ViewerModel` (state: disks, worlds, the loop, the
-images, the mouse), `RoomCanvas` + `NativeLayer` (layers 1–2 as an image,
-3–4 drawn over it; `PatternColour` gives a big text its colour), `RoomCell`/
+images, the mouse; `ViewerModel+Preview` the SwiftUI previews' model),
+`RoomCanvas` + `NativeLayer` (layers 0–2 as an image, over it the texts,
+the wires and layer 3; `PatternColour` gives a big text its colour,
+`ChipColours` the chip view's and the hot wires' colours), `RoomCell`/
 `RoomImage` (thumbnails), `RoomContents` (what is in the selected room),
 `WorldView`, `WorldPanel` (the details), `ChipView` (a chip chosen in the
 details' Chips, over the room: its schematic laid out by `ChipLayout`, the
-parts turned by `ChipLayout.turns`, its listing), `CurrentRoomPanel` (the sidebar),
-`WorldMapView`, `DisplayFrames`, `MouseCapture`, `WindowSizer`.
+parts placed and turned by `CircuitPlacer`, its listing), `CurrentRoomPanel` (the sidebar),
+`WorldMapView`, `DisplayFrames`, `DisplayColours` (the images in the
+screen's colour space), `MouseCapture`, `WindowSizer`.
 
 ## From the disks to the canvas
 
@@ -92,50 +98,25 @@ disk images ─ WorldBuilder ─▶ World (memory, bank 1, CodeCheck)
    (all its code)        OBJECTS only                  shownFrame / previewFrame
           │                      │                        │
    thumbnails (prepareRooms),   code rooms, a draw     PageFrame: page, texts,
-   the canvas when no loop      phase that fails       bytes' layers
+   the canvas when no loop      phase that fails       wires, bytes' layers
           └──────────────────────┴───────────┬────────────┘
                                        ViewerModel
                                  RoomCanvas (+ NativeLayer), RoomCell
 ```
 
-Everything drawn is drawn by the game's own 6502 code (on the page, or on
-a layer where a native says so). The only Swift that puts pixels on a page
-is the texts', the menu's natives and `TileSwatch`, which fills a
-screen with a colour's four pattern bytes for the wall‑type swatches.
-
-## Cleaned up (2026‑11‑24)
-
-* **`RoomRenderer` removed.** The static Swift renderer (tiles, texts,
-  sprites, big text; its wire drawing already commented out) served only
-  code rooms, rooms whose draw phase failed, and `colour(_:)`. Instead,
-  `GameScreen.drawRoomOnly(room:)` runs the engine's own DRAW_ROOM_TILES,
-  DRAW_ROOM_TEXTS and DRAW_ROOM_OBJECTS on the started world. These need
-  the start‑up state: DRAW_ROOM_TILES jumps through DRAW_VECTOR, which
-  every world's start‑up code sets ($B6B8); on the bare disk image it is 0
-  (a BRK at $0000). Compared with the old renderer on all 576 rooms of the
-  nine v1.1 worlds: identical but room $3F in levels 2‑5 (their start‑up
-  code moves objects there), 0.14 s for all of them. Without a
-  `GameScreen` (no main loop found, which no known world hits) the room is
-  blank and the note says why.
-* `World.colourPattern(_:)` replaces `RoomRenderer.colour`; `World.drawList`
-  and `World.looseWire` (the renderer's only) are gone.
-* Unused: `Machine.mousePlugged`, `GameLoop.cyclesIntoTick` removed.
-* `SpeakerRenderer.swift` moved to `Engine/`, `PatternColour.swift` to
-  `Viewer/` (neither is a native); their comments no longer speak of a
-  native PLAY_SOUNDS.
-* Docs: Engine.md's table of natives is the branch's; Robots.md,
-  WorldFormat.md and README.md no longer name `EngineGraphics` or
-  `RoomRenderer` as current code.
+Everything on the page is drawn by the game's own 6502 code (on layer 0,
+or on a layer where a native says so). The Mac draws over it what the
+natives recorded – the texts in its font, the wires routed out of their
+pins. The only Swift that puts pixels on a page is the menu's natives and
+`TileSwatch`, which fills a screen with a colour's four pattern bytes for
+the wall‑type swatches.
 
 ## Candidates left
 
-* **`ViewerModel`** (1160 lines) holds loading, images, room preparation,
+* **`ViewerModel`**, the largest file, holds loading, images, room preparation,
   the running game and the mouse. Its sections could become extensions in
   files of their own (`ViewerModel+Images`, `+Game`, `+Mouse`); the stored
   properties stay in the class.
-* **Engine.md "The hybrid engine"** still describes main's natives (the
-  ports of input, motion and sound, `Engine.elapsed`) below the branch's
-  table; rewrite it for the natives that draw on layers.
 * `Data/ro_render.py` and `ro_verify.py` (the Python renderer and its check
   against the engine) stay as research tools; nothing in the app depends on
   them.

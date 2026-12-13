@@ -261,11 +261,8 @@ comes with $0B00‑$1FFF), the header back ($450C: $00‑$3F → $F008, $40‑$4
 $0803 for WORLD_INDEX (RESTORE_LOAD_CODE: one file, which overwrites the saved
 code below its end). `WorldBuilder.savedGames` does the same.
 
-Until 2026‑11‑01 the docs and the viewer took the header to be the slot's
-first page (117 + 107k), which is the page before the slot: slot 0's read
-as all zero, slot 1's as slot 0's (world index 0 for a Level 2 game), so the
-viewer told the level by the room walls and kept the program disk's values
-for an empty header.
+The header is the slot's last page, not its first (117 + 107k is the page
+before the slot).
 
 ## The loader's requests
 

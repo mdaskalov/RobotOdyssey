@@ -24,15 +24,14 @@ python3 ro_title.py "$A" Extracted/v1.1 [--verify]   # title screens -> title_N.
 python3 ro_icon.py "$STATE" ../RobotOdyssey/Assets.xcassets/AppIcon.appiconset   # app icon
 python3 ro_tv_icon.py "$STATE" "$A" "../RobotOdysseyTV/Assets.xcassets/App Icon & Top Shelf Image.brandassets"   # tvOS icon + Top Shelf
 python3 ro_shuffle.py "$A" "$B" ../Docs/crystal_spots.png   # Level 1: the black crystal's six spots
-# v2.0 (three sides; the woz-a-day .woz images, or .dsk made from them with ro_woz.py)
+# v2.0 (three sides, the woz-a-day .woz images; the Swift tools and the app open them as they are)
 W="../RobotOdyssey/Resources"                       # diskA.woz diskB.woz diskC.woz
-python3 ro_woz.py $W/diskA.woz $W/diskA-2.0.dsk      # likewise B, C: what the app opens
 python3 ro_files20.py $W/diskA.woz                   # the loader's file table and load scripts
 ./ro_boot.sh $W/diskA.woz /tmp/v20 100 41:ret 50:ret 99:dump:level1   # boot on the real Disk II, dumps
 python3 ro_port20.py "$A" "$B" $W/diskA.woz $W/diskB.woz $W/diskC.woz levels --swift > ../RobotOdyssey/Symbols/Levels20Symbols.swift
 python3 ro_port20.py "$A" "$B" $W/diskA.woz $W/diskB.woz $W/diskC.woz preview --swift > /tmp/P.swift && mv /tmp/P.swift ../RobotOdyssey/Symbols/Preview20Symbols.swift   # keeps its hand-written end
-./loader_check20.sh $W/diskA-2.0.dsk $W/diskB-2.0.dsk $W/diskC-2.0.dsk
-./reverse_burn_check.sh [--png DIR] $W/diskA-2.0.dsk $W/diskB-2.0.dsk $W/diskC-2.0.dsk   # the lab's burner in reverse: chips rebuilt and burned back
+./loader_check20.sh $W/diskA.woz $W/diskB.woz $W/diskC.woz
+./reverse_burn_check.sh [--png DIR] $W/diskA.woz $W/diskB.woz $W/diskC.woz   # the lab's burner in reverse: chips rebuilt and burned back
 ```
 
 ## Scripts
@@ -61,6 +60,8 @@ python3 ro_port20.py "$A" "$B" $W/diskA.woz $W/diskB.woz $W/diskC.woz preview --
 | `ro_map.sh`, `ro_map.swift` | build the app's sources with a map printer: for every world on the disks the map of the *Map* view (`WorldMap`) as text, with the player's room in brackets, how many exits it shows as rooms next door, the time it took, and the exits left as badges; paths must be absolute (the script runs in `Data/`) |
 | `mouse_check.sh`, `mouse_check.swift` | build the app's engine sources with a checker for the Mac's mouse as the game's (`AppleMouse`, the mouse card in slot 4), headless, in Level 1 and every kit and lab world: the card in where a tick starts (INPUT_DEVICE 2, SLOT_POINTER, its ROM, the game's own set-up with its CLAMPMOUSE), the mouse moved 3 right (the player 3), 30 right (7, the rest lost), 30 up (15), K typed with the card in (7 right), the card out (INPUT_DEVICE, SLOT_POINTER and the ROM page as before); the player put on a free pin (a room without a chip), the pen taken with S, a click (a wire started), walked by the mouse to a pin of the other type and a click (the wire made), pressed on a free pin for 3 ticks with the mouse wobbling (one press: the wire still being made), a click on a wired pin and one held for 4 ticks (the wire cut, no new one started); in Level 1 gate $25 taken with a click and moved 7 by the mouse (its wires with it) (Frontends.md "Input") |
 | `room_bench.sh`, `room_bench.swift` | build the app's engine sources (-O) with a headless benchmark of what the viewer does each 1/60 s in a room: run the game loop to the clock, the in-between frame (smooth movement), `Screen.images` and the thumbnail when the page changed; thread CPU time of each part and the total as % of a core. Options: `frames=N` (600), `world=ID` (level1), `room=HEX` (2), `no-smooth`, `playing` (the player put in the room; else the loop observes it). `APPLE2KIT_PACKAGE=<copy>` builds against another kit working copy (A/B a kit change) |
+| `wire_ends.sh`, `wire_ends.swift` | debug: a room's pin objects and the wires the page draws, with the way each end leaves its pin (`PinDirection`), in every world that has chip pins there (`wire_ends SIDE_A SIDE_B [room=HEX] [ticks=N]`) |
+| `wire_carry.sh`, `wire_carry.swift` | debug: the player carries a chip one step with smooth movement: per display frame the chip's place, the wire ends on it, and the ways the in-between frame's wires leave the chip (`wire_carry SIDE_A SIDE_B [world=level1] [room=9] [chip=E8] [key=09] [frames=40]`) |
 | `ro_dump.sh`, `ro_dump.swift` | build the app's world sources with a dumper: every world's memory as its main loop starts (after its start-up code, the language card pieces in), `DIR/<id>.main.bin` (64K, bank 2 at $D000) and `<id>.bank1.bin`, and as loaded (`<id>.start.bin`); the v2.0 sides too (with each world's natives), to disassemble with `dis6502.py` (Apple2Kit's `Data/`) (the kit's and the lab's pieces at $D000/$F000 aren't in `ro_world.py`'s images) |
 | `cpu6502.py` | small NMOS 6502 emulator for the Python tools (documented opcodes, cycle counting); the app's CPU is the `MOS6502` package |
 | `packages.sh` | sourced by the `.sh` scripts that build Swift: compiles the packages the app uses, `MOS6502` and Apple2Kit's core (its `Emulator` and `Natives` folders), into modules and sets `$PACKAGES` (swiftc flags). Sources: `$MOS6502_PACKAGE`/`$APPLE2KIT_PACKAGE`, else the working copies beside this project (`../../MOS6502`, `../../Apple2Kit`), else GitHub clones (`$MOS6502_REF`, default 1.0.0; `$APPLE2KIT_REF`, default main) |

@@ -78,7 +78,7 @@ The mouse is set up and read through the card's firmware: CALL_MOUSE
 (MOUSE_SLOT $A9D2, MOUSE_SLOT_16 $A9D3), patching the JMP at $ACE6;
 DETECT_JOYSTICK turns it on, clamps it and puts it at (0, 0) (HOME_MOUSE
 $ACC9; CLEAR_MOUSE_POSITION $AC12 clears the position's screen holes).
-Its set-up of the card (SET_UP_MOUSE, $AC76‑$ACC8, not in the native):
+Its set-up of the card (SET_UP_MOUSE, $AC76‑$ACC8):
 MOUSE_SLOT and MOUSE_SLOT_16 from SLOT_POINTER's page, the JMP's page,
 SETMOUSE 1 (on, no interrupts), CLEARMOUSE, CLAMPMOUSE up and down
 $00C4–$003C and across $00E4–$001C (bounds in slot 0's holes $0478/$04F8,
@@ -99,7 +99,7 @@ or at the last read); then LIMIT_MOVE with X = 7, Y = 15 (at $A9FB),
 STOP_AT_WALLS unless WALLS_ON is 0, KEEP_ON_SCREEN, MOVE_OBJECT,
 CLEAR_MOUSE_POSITION and POSMOUSE ($Cn16): the mouse back at (0, 0), what
 moved past the limit lost. MOUSE_MOVED ($A909) = 1 tells READ_INPUT the move
-is made. The native READ_INPUT declines in this mode (the original runs).
+is made.
 
 **READ_INPUT ($A90C)**, the first call of every world's main loop (Level 1
 skips it while SENTRY_HELD is 0: a sentry holds the player):
@@ -120,8 +120,7 @@ skips it while SENTRY_HELD is 0: a sentry holds the player):
    KEGS: a joystick all the way over outlasts a PREAD): 128 counts 59,
    table entry 7 (no move), 255 counts 127, entry 15; 254 only 116, entry
    14. (Without the 287, all the way reached only entry 14: right 4
-   instead of 7, down 8 instead of 15; the game had its own 12 cycles a
-   step until 2026‑11‑09.) A strobe while a timer runs doesn't restart it.
+   instead of 7, down 8 instead of 15.) A strobe while a timer runs doesn't restart it.
 3. Keyboard: KEY_AS_STICK ($AA40) centres the stick ($80/$80) and looks the
    key up in MOVE_KEYS ($9C13, ten keys each world copies there at start‑up;
    Level 1 from $080B): up, down, left, right, button A, button B, then
@@ -526,11 +525,27 @@ it, as a player would: each part by the toolbox routine, put in room $0C
 (SET_OBJECT_ROOM, FOLLOW_LINK for its pins), each wire by SOLDER_WIRE
 pressed twice, the tip put on the pin and TOUCH_ANY made to find the pin's
 object (no solder sound, no wire drawn). A source with several
-destinations goes through a chain of nodes, and so does an input pin wired
-straight to an output pin. A nested chip goes into an empty chip (no
+destinations goes through a tree of nodes, and so does an input pin wired
+straight to an output pin (a node of its own). A nested chip goes into an empty chip (no
 program, no wire, not held, not the burner's): its program, its length
 ($79B1/$79B9 by object) and its pins' directions as a burn writes them.
-The parts lie in rows from the bottom up by their distance from the inputs.
+Where the parts go and how they lie is `CircuitPlacer`'s
+(Natives/CircuitPlacer.swift), the chip view's placer too. The prototype's
+pins are fixed and the parts go on a grid between them (8 × 5 cells, more
+and smaller cells for big circuits). Pass 1 puts each part at the average
+of what its wires reach, so the pins pull parts towards them; then the
+parts nearest a pin take the free cells nearest where they want to be.
+Pass 2 turns parts, moves them to free cells nearby or swaps them,
+whenever that makes the wires shorter (stub to stub, a wire turned back
+past its port costing extra) or makes them cross less. A gate lies up or
+upside down (the toolbox's even or odd kind), its two inputs either way
+round; a flip‑flop lies with its outputs up and a chip as it is. The parts
+are placed first with each source wired straight to its destinations.
+Then each source with several destinations gets a tree of nodes over its
+destinations sorted by height: a node's output 0 feeds the upper half and
+output 1 the lower. Everything is placed again, the parts from where they
+were, and a node may lie either way up, so its top output goes to the
+wire that goes up.
 The press only tries it (memory put back after); when it can be done the
 prototype flashes as a chip does in a burn, and the circuit is built after
 the last flash, so the prototype changes as the flashes end. BURNER_CHIP is
@@ -584,20 +599,21 @@ again with a chip lying in the room.
 ### In the viewer
 
 The details' **Chips** (World) lists the 8 chips as the game has them now
-(`ChipSlot`, by `ChipSymbols`: v2.0 only so far): pins by direction and
+(`ChipSlot`, by `ChipSymbols`: v2.0 only; v1.x's maps have no `ChipSymbols` yet): pins by direction and
 value, parts, where each chip's object is. A chip chosen there shows over
 the room (`ChipView`, the loop runs on; numbered 1‑8 there, chip *n* above
 is chip *n*+1): its **schematic** – all 8 pins where the chip has them
-(1‑4 down the left, 8‑5 down the right, nested chips' too), the parts in
-columns by the longest path from the inputs with feedback routed below,
+(1‑4 down the left, 8‑5 down the right, nested chips' too), the parts on
+a grid between them,
 nested chips as boxes that open with a click (back with < or ⌘[), parts
 and pins dragged to untangle it – and its **listing**, refreshed each tick.
-Each part (and each pin's wires) is turned the way its wires go
-(`ChipLayout.turns`): of its four turns (gates and flip‑flops also
-mirrored, a nested chip only turned) the one with the fewest wires leaving
-a port backwards, an output's counting double, then the one bending them
-least; worked out again whenever something is moved. A flip‑flop is twice
-as high as wide, as the game's. A click on one of the chip's own input pins
+The parts are placed as a reverse burn places them in the prototype
+(`CircuitPlacer`, *Reverse burning*). They have the same choices: a gate
+up or down with its inputs either way round, a flip‑flop with its outputs
+up, a nested chip as it is, the pins' wires into the board. A part moved
+by hand makes the placer's pass‑2 turns run again with everything where
+it is now (`ChipLayout.turns`). A flip‑flop is twice as wide as high, as
+the game's. A click on one of the chip's own input pins
 with no wire (a dashed ring; not a nested chip's, not the prototype's)
 switches it in the running game (`ViewerModel.setChipPin`): the byte is
 written in the machine and in the copies the viewer reads, and
@@ -688,16 +704,15 @@ ticks' pace but shows them earlier and in between (`GameLoop`):
   keyboard read again and again within 256 cycles without a key, as the
   message boxes' $0A77 does), 500,000 cycles past the clock (a sound), or
   10,000 cycles after the tick's flip (a world flipping pages itself); from
-  there the tick runs by the clock as before. PLAY_SOUNDS as 6502 code
-  (its native switched off) runs on past the flip, as the native takes a
-  sound's cycles at once: otherwise only the sound's first clicks came with
-  the page and the rest once the clock had caught up, about 150 ms later
-  (Sound.md, *The stream*).
-* **In‑between frames** (Game ▸ Smooth Movement, kept, on by default; removed on branch `layers` 2026‑11‑23, back 2026‑11‑24 with the layers: the draw phase on the copy draws its natives on the copy's layers). Each flip keeps the machine where its
+  there the tick runs by the clock as before. The game's sound player runs
+  on past the flip, so the whole sound comes with its page (Sound.md,
+  *The stream*).
+* **In‑between frames** (Game ▸ Smooth Movement, kept, on by default; the draw phase on the copy draws its natives on the copy's layers). Each flip keeps the machine where its
   draw phase started. Between two pages of the same room, `inBetween(at:)`
   takes the newer one's draw start, sets what moved since the page before
-  part of the way back – object x/y of the objects in the room, the wires'
-  and loose wires' ends, each where it moved at most 8 across and 16 up or
+  part of the way back – object x/y of the objects in the room, the wires',
+  loose wires' and chips' own wires' ends (CHIP_WIRE_AX/AY/BX/BY, what
+  DRAW_CHIP_WIRE draws a chip's output pins' wires from), each where it moved at most 8 across and 16 up or
   down (the player's step) – and runs the draw phase on that copy. Redrawing
   from a page's draw start gives the page byte for byte (all nine worlds,
   walking), so an in‑between frame is the game's own drawing with only the
@@ -709,8 +724,7 @@ ticks' pace but shows them earlier and in between (`GameLoop`):
   (Apple2Kit's `Keyboard`, the Mac's repeats dropped), and a key held
   repeats as on the //e: after half a second, 15 a second – faster than
   the ticks, so the player walks every tick once it repeats; the first
-  step comes at once, then the //e's pause (2026‑11‑09; until then the
-  game typed a held movement key again at every tick).
+  step comes at once, then the //e's pause.
 * **Game controller** (Apple2Kit's `GameControllers`, read every display
   frame): the joystick, its left stick or d‑pad as the paddles (the round
   gate stretched to the Apple's square one, 0.2 around the centre the
@@ -729,7 +743,7 @@ own (Level 1: $1305, $101A, $187C, $0C06, $8F69, $0F93; Robot Anatomy's
 $09CD; Level 5's code rooms via $7294 …). `DrawPhase` (Machine.swift) finds
 these bounds and the main loop's first instruction in any world.
 
-## The hybrid engine (Swift)
+## The machine (Swift)
 
 The game runs as the original 6502 code on `CPU6502`, inside `Machine`.
 `CPU6502` is the `MOS6502` package (github.com/mdaskalov/MOS6502, its README): the
@@ -755,59 +769,33 @@ there is no ROM behind its vector.
   $C054/$C055, speaker $C030, the language card, the slots (the mouse card
   in slot 4), the keyboard $C000/$C010 and the game port: buttons
   $C061/$C062, paddle timers $C064/$C065 started by $C070 and timed by the
-  CPU's cycle counter ("Input"). The natives read them through `Engine.apple`
-  at the cycle the original does (READ_JOYSTICK strobes 13 cycles in,
-  DETECT_JOYSTICK 7). `Machine`'s `ioHook` only notes the keyboard's reads
+  CPU's cycle counter ("Input"), each read on the cycle the 6502 makes it
+  (READ_JOYSTICK strobes 13 cycles in, DETECT_JOYSTICK 7). `Machine`'s `ioHook` only notes the keyboard's reads
   (`waitsForKey`).
   Without a joystick (the default) the timers never run out, so the engine
   finds none and plays by keyboard; a joystick can be plugged in at any
   time (the viewer's game controller). Timers that run out at once read as
   a joystick held up‑left, and timers that never do (a joystick unplugged)
   as one held down‑right: in joystick mode the player walks off.
-* **native routines**: a Swift method of `Engine` registered at an engine
-  entry point runs when the 6502 code reaches it – by JSR, JMP or falling
-  through (CPU traps) – and returns like RTS. It works on the same memory
-  (`m`, a `RAM`: the CPU's own bytes with every symbol of `GameSymbols` by
-  name), the registers (`r`) and the input devices, takes its parameters
-  where the 6502 code does and must leave memory **byte for byte** as the
-  original leaves it, temporaries included, and A, X, Y and the flags where
-  other code may use them (routines that the worlds' code calls). It may
-  decline a case it doesn't handle (READ_INPUT with a mouse,
-  DETECT_JOYSTICK finding a mouse card) and the original code runs. Each native names the routine it replaces and the
-  ones it reproduces besides (`Native.all`); every one of them has its code
-  ranges and their MD5 per engine build and version in `GameSymbols`. The
-  loader (`WorldBuilder`) checks them when it loads a world (`CodeCheck`),
-  and `GameScreen` installs only the natives whose routines all match: a
-  modified routine, or an unknown version, runs as the original code
-  (Symbols.md).
+* **natives** (`Native`, Natives.swift): Apple2Kit's natives, run where
+  a JSR calls an engine routine. Every engine routine runs as the original
+  6502 code, memory, registers and cycles the original's; a native only
+  says where its code draws (Frontends.md "The native layer"). Each
+  native's routine has its code ranges and their MD5 per engine build and
+  version in the symbol maps. The loader (`WorldBuilder`) checks them when
+  it loads a world (`CodeCheck`), and `GameScreen` installs only the
+  natives whose routines match: a modified routine, or an unknown version,
+  runs without its native (Symbols.md).
 
-So level and room code always runs as the original code, and engine
-routines become Swift one at a time.
-
-> **Since 2026‑11‑23 (layers since 2026‑11‑25):** every engine routine
-> runs as the original 6502 code, memory, registers and cycles the
-> original's; the natives are Apple2Kit's natives (`Native`,
-> `Natives.swift`), run where a JSR calls the routine: they say where its
-> code draws (Frontends.md "The native layer"). The Swift ports of input,
-> object motion, PLAY_SOUNDS and the robot drawing are gone. The engine's
-> natives:
+So the game runs as the original code, level, room and engine alike. The
+engine's natives:
 
 | Routines | Draws on | File | Worlds |
 |---|---|---|---|
 | DRAW_TEXT $A2EA, big text too (DRAW_BIG_TEXT is reached by a JMP, $A2F6) | the texts in the Mac's font; the code on hidden layer 1 (`PageLayers.textLayer`) | `DrawnText` | all |
-| DRAW_SPRITE_COLOUR $9CC3: DRAW_SPRITE in colour X, every coloured sprite (JMPs to DRAW_SPRITE $AF1F, no native since 2026‑11‑26: its only JSR, $A4A6, is big text's, inside DRAW_TEXT). Its native fires on a caller's tail call too (`JMP $9CC3`: a sentry's head, DRAW_GRAB_BOX; `Native.onJump`, Frontends.md) | layer 2: the code, reading through it | – | all |
-| DRAW_ROBOTS $D2BC (kit/lab $D2AB), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX it calls (Robots.md). DRAW_ROBOT_INTERIOR is no native since 2026‑11‑26: only sprites, through DRAW_SPRITE_COLOUR | layer 2: the code, reading through it | – | all |
-
-The paragraphs below describe the natives of the earlier design.
-
-A native routine takes no CPU cycles unless it reports them
-(`Engine.elapsed`, added to the CPU's when it returns). PLAY_SOUNDS does, to
-the cycle, as a sound stops the game for up to 2 s; the others don't, so a
-tick with natives is shorter than the original's (READ_INPUT's paddle loop
-alone is about 3,000 cycles): the tick's work is identical, but the
-*Authentic* pacing runs faster where natives run. That is what they are for
-(decided 2026‑11‑03): the original slows down with many objects in a room;
-only what a tick does must stay the original's.
+| DRAW_SPRITE_COLOUR $9CC3: DRAW_SPRITE in colour X, every coloured sprite (JMPs to DRAW_SPRITE $AF1F, which has no native: its only JSR, $A4A6, is big text's, inside DRAW_TEXT). Its native fires on a caller's tail call too (`JMP $9CC3`: a sentry's head, DRAW_GRAB_BOX; `Native.onJump`, Frontends.md) | layer 3: the code, reading through it | – | all |
+| DRAW_ROBOTS $D2BC (kit/lab $D2AB), with DRAW_SPRITE(_COLOUR), PLOT, the lines and DRAW_BOX it calls (Robots.md). DRAW_ROBOT_INTERIOR has no native: only sprites, through DRAW_SPRITE_COLOUR | layer 3: the code, reading through it | – | all |
+| DRAW_WIRES $FC62 (kit $FAAE, lab $FB1E) DRAW_SOLDER_WIRE $FC2C (kit $FA78, lab $FAE8) and DRAW_CHIP_WIRE $F547 (lab $1F5A, lab v2.0 $1EEE; a chip's output pins' wires, from the chips' pin update; the kit has none; the DRAW_WIRES native there too, `Native.also`): each wire's lines (HORIZONTAL_LINE, then VERTICAL_LINE) | the wires routed out of their pins, under the sprites (Frontends.md); the code on hidden layer 2 (`PageLayers.wires`) | `DrawnWire`, `WireRouter` | all but the Preview |
 
 `GameScreen` uses this for the viewer: it runs the world's start‑up code
 ($0803 up to the main loop) once, then for any room sets $9C2D and runs the
@@ -832,25 +820,19 @@ hands back to the loader (`exit`, its `JMP ($03F2)`: the menu, the next
 level, saving…) the loader runs as 6502 code until it starts a world, whose
 main loop the loop runs on (Loader.md); without a drive the loop stops there.
 
-## Porting strategy
+## Verification
 
-1. **Reference engine** – the original code on `CPU6502` in `Machine`, with
-   the language‑card banking and the input devices (done: whole ticks in
-   `GameLoop`). This gives golden traces: the world memory after every tick
-   for a given input sequence.
-2. **Native engine** – port the engine routine by routine as native routines
-   of the hybrid engine (above): input, player movement, grabbing, linked
-   objects, robots (thrusters, bumpers, antennas, grabbers, sensors,
-   batteries), wires, gates, chips, room transitions. Done: the robot
-   drawing, the input and the object motion. Each starts with its symbols:
-   its variables, tables and code (with fingerprints) in `GameSymbols`
-   ("Mapping a new routine" in Symbols.md).
-3. **Lock‑step tests** (main; removed on branch `layers`) – `Data/native_check.sh` compares every native routine
-   with the original, per call on random states, per drawn frame and over
-   whole ticks (each world's main loop, 40 ticks: all memory, bank 1 and the
-   page on screen after every tick), and 300 more ticks with the same input
-   fed to both before every tick (keys held for a while, then a joystick
-   and its buttons); any difference points to the routine to fix.
-4. **Level and room code** ($0803 code, $8EF0 segments, code rooms) stays
-   original 6502 code: it is world‑specific puzzle logic that pokes the same
-   tables, and running it as is cannot break it.
+* **The original code** runs everywhere, so a world runs as on the Apple
+  by construction; what is checked is the machine and what the app adds.
+* **Natives on and off:** a native must not change what the code does.
+  Every world of v1.1 and v2.0, natives on against off: cycles and all 64K
+  equal after every tick (the wires: 120 frames; the sprites: 60 ticks).
+* **The hidden dots** (Frontends.md, bit flow): on every room of the nine
+  worlds, the dots hidden under a text equal the dots the text lit.
+* **The loader, the mouse, the reverse burn:** `Data/loader_check.sh`,
+  `loader_check20.sh`, `mouse_check.sh`, `reverse_burn_check.sh`
+  (Data/README.md).
+* **Level and room code** ($0803 code, $8EF0 segments, code rooms) is
+  world‑specific puzzle logic that pokes the same tables: running it as is
+  cannot break it.
+

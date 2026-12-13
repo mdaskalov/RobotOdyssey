@@ -4,8 +4,8 @@ The game has one sound player in engine main, used by every world and both
 versions: a queue of sounds, each a **tone** or a **noise** given by four
 bytes, played by two loops that click the speaker ($C030) while the game
 waits. Nothing else in the game touches the speaker (the loader clicks once,
-at $55BF). The Swift port runs the player as a native routine that reports
-every click to the cycle, and the viewer turns the clicks into sound.
+at $55BF). The app runs the player as the original 6502 code, records
+every click to the cycle, and turns the clicks into sound.
 
 ## The routines
 
@@ -75,9 +75,9 @@ is a guess there (`guess: true`). The engine's addresses are the levels'.
 | 1 | drop | tone $06 $C5 $22 | every world's code | … to none |
 | 2 | bumper | tone $06 $46 $8A | $D25C | a robot's bumper touches something |
 | 3 | robotGrab | tone $04 $80 $04 | $DC7F | a robot's grabber (its hand) links an object to the robot |
-| 4 | robotRelease | noise $00 $31 $09 | $DB22 | … lets go (confirmed by ear, 2026‑11‑03) |
+| 4 | robotRelease | noise $00 $31 $09 | $DB22 | … lets go (confirmed by ear) |
 | 5 | antenna | tone $00 $80 $09 | $DD56 | a robot's antenna object turns colour 5 |
-| 6 | solder | noise $02 $0B $1B | $F000 (4×) | the soldering pen: a wire's end soldered to a pin or unsoldered (confirmed by ear, 2026‑11‑03) |
+| 6 | solder | noise $02 $0B $1B | $F000 (4×) | the soldering pen: a wire's end soldered to a pin or unsoldered (confirmed by ear) |
 | 7 | crystalDischarge | tone $6E $80 $55 | $DF76 (CRYSTALS) | a crystal discharges into a robot's battery: ROBOT_BATTERY = $0F, the crystal used (colour 7) |
 | 8 | crystalCharge | tone $49 $69 $CA | $DF0F (CRYSTALS) | a used crystal (colour 7) at its place charges again: colour 5 |
 | 9 | levelExit | noise $71 $41 $92 | levels 1‑4 | leaving the level, after the exit tones |
@@ -93,35 +93,27 @@ is a guess there (`guess: true`). The engine's addresses are the levels'.
 the map covers everything the worlds queue; Data/ro_sounds.sh checks every
 world's table against it.
 
-## The port
+## In the app
 
-> **Branch `layers` (2026‑11‑23):** the native PLAY_SOUNDS described here is removed: the original code plays every sound, and its clicks are recorded to the cycle ($C030). `Machine` notes which sound plays by observers at PLAY_TONE and PLAY_NOISE (for *Last sound*); `Sound.play` (Engine/SoundPreview.swift) plays a table's sound by the original code; `native_check` is gone.
+PLAY_SOUNDS, PLAY_TONE and PLAY_NOISE run as the original 6502 code, so
+memory, registers and cycles are the original's: a tick with a sound takes
+as long as on the Apple, and the game stops while the sound plays. The CPU
+notes the cycle of every click (the last of `LDA SPEAKER`, where it reads
+$C030). `Machine` notes which sound plays by observers at PLAY_TONE and
+PLAY_NOISE (`Sound.Played`: parameters, name from the map, start cycle; the
+sidebar's *Last sound*).
 
-`Engine.playSounds` (Natives/Speaker.swift) is the native PLAY_SOUNDS, with
-PLAY_TONE and PLAY_NOISE. It runs their loops as they are – counters, sweep,
-shift register, Y – so memory and registers are the original's, counts
-every instruction's cycles (two of the queue's tables cross a page for slots
-6 and 7) and notes the cycle of every click (the last of `LDA SPEAKER`,
-where it reads $C030, as the CPU does since 2026‑11‑03; before, the cycle
-after it). It
-reports the cycles as `Engine.elapsed`, which `Machine` adds to the CPU's: a
-tick with a sound takes as long as on the Apple. The first native that does;
-the others take no time, so the game runs faster with them (Engine.md).
-
-Each sound played (`Sound.Played`: parameters, name from the map, start cycle,
-cycles, clicks) goes to `Machine.takeSounds()`. `GameLoop.takeSpeaker()`
-hands them over with every click to the cycle: theirs, and those of the 6502
-code that reads $C030 itself (the loader's bell, the menu's and the intro's
-tunes, and the game's own PLAY_SOUNDS when its native is switched off),
-which `Machine` records. The viewer (`ViewerModel`) takes them after each
-step and plays them (Apple2Kit's `SoundPlayer`, AVAudioEngine): its `SpeakerRenderer` makes
-the speaker's sound from the clicks – the cone moves to its other side at
-each click; the square wave is averaged over each 44.1 kHz sample and the DC
-is taken out (a high pass at about 35 Hz, which lets the cone settle 50 ms
-after the sound). The loop's pacing keeps a target cycle, so after a
-sound's cycles the loop waits until the clock has caught up: the game stops
-while the sound plays, as on the Apple. *Sound* in the toolbar mutes the
-Mac; Ctrl‑S is the game's own.
+`GameLoop.takeSpeaker()` hands over every click to the cycle: the game's
+sounds and those of the loader's code (the loader's bell, the menu's and
+the intro's tunes). The viewer (`ViewerModel`) takes them after each step
+and plays them (Apple2Kit's `SoundPlayer`, AVAudioEngine): its
+`SpeakerRenderer` makes the speaker's sound from the clicks – the cone
+moves to its other side at each click; the square wave is averaged over
+each 44.1 kHz sample and the DC is taken out (a high pass at about 35 Hz,
+which lets the cone settle 50 ms after the sound). The loop's pacing keeps
+a target cycle, so after a sound's cycles the loop waits until the clock
+has caught up: the game stops while the sound plays, as on the Apple.
+*Sound* in the toolbar mutes the Mac; Ctrl‑S is the game's own.
 
 **The stream** (`SpeakerStream`): after each step the samples are made up
 to the cycle the machine has reached, the cone and the high pass going on
@@ -129,32 +121,19 @@ from where they were, so a tune taken in the viewer's 1/60 s steps is the
 tune rendered at once (`Data/loader_check.sh` checks it on the intro). A
 stretch of sound goes on through silences of up to 0.25 s (the intro's
 pauses within a tune are below 50 ms, between tunes 0.33‑0.78 s); after that
-the stream rests and the next click starts a new stretch at once – a sound
-of the native, rendered whole as it is taken, is heard with the page it
-belongs to, as before. A stretch rendered step by step (the loader runs by
+the stream rests and the next click starts a new stretch at once. A stretch rendered step by step (the loader runs by
 the clock) starts with 40 ms of silence, so a late step doesn't break it.
 
 A stretch must not start ahead of the clock and then wait for it: its
 samples run out. The viewer finishes a tick at once, ahead of the clock
-(Engine.md, *A tick at once*), up to 10,000 cycles past the flip; the
-original PLAY_SOUNDS (its native switched off) plays its sound after the
-flip, so until 2026‑11‑03 only the sound's first clicks came with the page,
-the rest about 150 ms later, once the clock had caught up – a blip and the
-sound again. Now `GameLoop.run` runs on through the sound player's code as
-the native takes its cycles, and the two sound alike: the same clicks at
-the same times.
+(Engine.md, *A tick at once*), up to 10,000 cycles past the flip; the game
+plays its sound after the flip, so `GameLoop.run` runs on through the sound
+player's code: the whole sound comes with its page, not its first clicks
+with the page and the rest about 150 ms later, once the clock has caught up.
 
-Nor may a stretch wait for the clock while the cone still moves: after a
-tick finished ahead of the clock its samples ran out a few ms after the
-sound's last click, and the player cut the cone off at its swing (0.8 – a
-click at the end of every sound). Until 2026‑11‑23 the stream therefore
-ended the stretch after every tick, the cone settled, and the next tick's
-sound started a new one – at whatever moment the viewer's frame ran that
-tick. A short sound in every tick (the guard in Robot Anatomy's room $06)
-was heard unevenly, the more so when the Mac's frames came late (with
-DRAW_TEXT's layer).
-
-Now the game's sound is one stretch through the ticks, rendered every
+Nor may a stretch wait for the clock while the cone still moves: the player
+would cut the cone off at its swing (a click at the end of every sound). So
+the game's sound is one stretch through the ticks, rendered every
 frame up to a little behind the clock (`GameLoop.speakerTime`: 1/30 s
 before it), so it never runs dry while the game runs and ends only after
 `hold` of silence, the cone long settled. A tick finished ahead of the
@@ -185,18 +164,13 @@ The viewer's *World* panel lists the world's sound table (`World.sounds`,
 read from WORLD_SOUND's routine as `Data/ro_sounds.sh` does) and plays a
 sound alone on a machine of its own (`Sound.play`: `Machine.playing` puts it
 in the queue as a main loop would, a noise from shift register 0 and Y = 0;
-the native PLAY_SOUNDS plays it, or the original code for an unknown
-version), through a player of its own beside the game's.
+the original code plays it), through a player of its own beside the game's.
 
 ## Verification
 
-* `Data/native_check.sh`: PLAY_SOUNDS called directly on random queues (up
-  to 8 sounds of the map or random ones, wrapping noise included, rooms, the
-  sound on or off, Ctrl‑S, random counters, Y and shift register), 120 per
-  world: memory, A, X, Y, flags, the cycles and every click identical –
-  v1.1 1.45 M clicks, v1.0 1.18 M. Every sound played in the tick runs must be
-  in the map.
-* `Data/ro_sounds.sh DISK.dsk…`: every world's table by name, and every sound
-  of the map run by the original code and by the native: same cycles, same
-  clicks. With `--wav DIR` it writes them as WAV files to listen to
-  (a noise from shift register 0 and Y = 0).
+* `Data/ro_sounds.sh DISK…`: every world's table by name, and every sound
+  of the map run by the original code: its cycles and clicks. With
+  `--wav DIR` it writes them as WAV files to listen to (a noise from shift
+  register 0 and Y = 0).
+* `Data/loader_check.sh`: the intro's tunes streamed as the viewer streams
+  them, and the game's sounds tick by tick (*tick sounds*).

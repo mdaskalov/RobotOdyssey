@@ -69,8 +69,34 @@ struct ContentView: View {
             model.openAtLaunch()
             model.sizeWindowAtLaunch()
             model.play = true
+            #if DEBUG
+            if let i = args.firstIndex(of: "-show") {
+                try? await Task.sleep(for: .seconds(1))
+                show(args[(i + 1)...].prefix { !$0.hasPrefix("-") })
+            }
+            #endif
         }
     }
+
+    #if DEBUG
+    /// Development, for screenshots: -show room=HEX sidebar details=PANE
+    /// chip=N (1-8, in the details' Chips).  Play goes off, so the room
+    /// chosen stays.
+    private func show(_ options: ArraySlice<String>) {
+        model.play = false
+        for option in options {
+            let parts = option.split(separator: "=", maxSplits: 1).map(String.init)
+            let value = parts.count > 1 ? parts[1] : ""
+            switch parts[0] {
+            case "room": if let room = Int(value, radix: 16) { model.selectedRoom = room }
+            case "sidebar": model.showSidebar = true
+            case "details": if let pane = DetailPane(rawValue: value) { model.showDetail(pane) }
+            case "chip": if let n = Int(value) { model.showDetail(.chips); model.selectedChip = n - 1 }
+            default: break
+            }
+        }
+    }
+    #endif
 
     /// From left to right: the sidebar, the disks, the game (the details:
     /// View ▸ Details or a line in the sidebar; the sound: Machine ▸ Sound).

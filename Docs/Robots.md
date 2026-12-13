@@ -18,13 +18,13 @@ they do **not** reset the rainbow step ($8E9B) before drawing robot 0.
 v1.0 differs from v1.1 only in `JSR $9CC3 / RTS` → `JMP $9CC3` at the end of
 the interior code (one byte, everything after it moves).
 
-Natives: DRAW_ROBOTS of the three builds (DRAW_ROBOT_INTERIOR was one
-until 2026‑11‑26: it draws only sprites, the battery, the thrusters, the
-bumpers and the periscope, through the native DRAW_SPRITE_COLOUR)
+Natives: DRAW_ROBOTS of the three builds (DRAW_ROBOT_INTERIOR is none:
+it draws only sprites, the battery, the thrusters, the bumpers and the
+periscope, through the native DRAW_SPRITE_COLOUR)
 (`Native.all`, Natives.swift); their addresses are in `GameSymbols`
 (Symbols.md). Their original code draws the robots on the canvas's layer 3, the sprites' layer
 (Frontends.md "The native layer"), only where the code's MD5 is the build's
-and version's. (A Swift port, `RobotDrawing`, drew them until 2026‑11‑25.)
+and version's.
 
 ## Robots
 
@@ -126,29 +126,13 @@ When the current room is robot *i*'s interior:
 | $A281 DRAW_BOX | $9C34‑$9C38 | two HORIZONTAL_LINEs, two VERTICAL_LINEs |
 
 All draw on the page the line tables point to ($9839 low bytes, ($16) high
-bytes, set by FLIP_PAGE) and none clips at the right edge of a line. The
-Swift port of 2026‑11 left every one of these temporaries too, and kept
-the 6502's carry where it reaches memory (`ADC` pairs without `CLC`, the
-`ROL` in $D6AB).
+bytes, set by FLIP_PAGE) and none clips at the right edge of a line. A port of them must leave every
+one of these temporaries too, and keep the 6502's carry where it reaches
+memory (`ADC` pairs without `CLC`, the `ROL` in $D6AB).
 
 ## Verification
 
-> **Since 2026‑11‑25:** the robots are drawn by the original code, on the sprites' layer (Frontends.md); the port (`RobotDrawing`) and its `Data/robot_check.sh` are gone, as `native_check` before them. What follows describes `native_check` as it was.
-
-`Data/native_check.sh` (see Data/README.md) compares the native routines with
-the original code:
-
-* **frames** – every room of every world (and saved game) is drawn by the
-  world's own draw phase twice, with the native routines and as pure 6502
-  code: all memory, bank 1 and the screen must match;
-* **ticks** – each world's main loop runs 40 ticks as in the game
-  (`GameLoop`, no input), with the native routines and as pure 6502 code:
-  all memory, bank 1 and the page on screen must match after every tick;
-* **calls** – the two routines are called directly on 300 random states per
-  world (robots in the room at random positions, thrusters, bumpers,
-  grabbers, battery, switch, antenna, counters, generator, interior rooms),
-  4 ticks in a row: all memory must match except the dead stack.
-
-Result on v1.1 (with the saved games of `Robots_s.dsk`): 670 frames, 440 ticks
-and 26,400 calls identical; v1.0: 542 frames, 360 ticks and 21,600 calls
-identical (2026‑11‑01, after the move to the symbol maps).
+The robots are drawn by the original code, so there is no port to check.
+The native only puts the code's bytes on the sprites' layer; the code
+check (Symbols.md) makes sure its routine is the build's, and its switch
+in the sidebar shows the same robots drawn on the page.

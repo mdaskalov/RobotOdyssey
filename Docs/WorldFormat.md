@@ -182,9 +182,7 @@ the screen; big text is bit‑reversed into 16‑row sprites.
 
 `Data/ro_verify.py` runs these original routines on the 6502 emulator for
 every room of the save state and compares with `Data/ro_render.py`: all 64
-rooms are identical byte for byte. (The app's Swift port of the renderer,
-`RoomRenderer.swift`, produced the same bytes for all 1152 rooms of v1.0 and
-v1.1; removed 2026‑11‑24 for the engine's own routines, below.)
+rooms are identical byte for byte.
 
 **The rest of a frame.** A main‑loop tick draws more than these four steps:
 robot exteriors and interiors ($D2BC/$D72B, see Robots.md), sprites drawn by
@@ -194,6 +192,4 @@ transporter in its code rooms) and the remote control. The viewer draws all
 of it by running the world's draw phase on the emulator (Engine.md). For
 code rooms, and rooms whose draw phase fails, it runs only the engine's
 routines of steps 1‑3 as 6502 code on the started world
-(`GameScreen.drawRoomOnly`): byte for byte what the Swift renderer drew
-(checked on all 576 rooms of the nine v1.1 worlds; room $3F differs in levels
-2‑5 because their start‑up code puts objects there), without wires.
+(`GameScreen.drawRoomOnly`), without wires.

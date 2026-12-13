@@ -39,12 +39,8 @@ the canvas shows the page on screen, the sidebar's *Game* status the request
 (← $88, → $95, ↑ $8B, ↓ $8A: the menu's cursor) instead of I J K M. The
 speaker's clicks of the loader's own code (CHAR_OUT's bell, the menu's and
 the intro's tunes) are streamed to the cycle as the loader runs
-(`GameLoop.takeSpeaker`, `SpeakerStream`, Sound.md *The port*). Before
-2026‑11‑03 they were played a sound at a time, from a click to a pause of
-50,000 cycles: a tune was heard only once it had ended, the intro's
-seconds after their pictures and its last (7 s) over Robotropolis; and
-before 2026‑11‑01, in pieces of the viewer's steps, broken up and slowed
-down.
+(`GameLoop.takeSpeaker`, `SpeakerStream`, Sound.md *In the app*), so each
+tune is heard with its picture.
 
 ## The natives (`Loader.install`)
 

@@ -6,7 +6,7 @@
 # stays out).
 # Each package's sources: $MOS6502_PACKAGE / $APPLE2KIT_PACKAGE if set (a
 # working copy), else the working copy beside this project (../MOS6502,
-# ../Apple2Kit, as the Xcode project takes Apple2Kit), else a clone of
+# ../Apple2Kit), else a clone of
 # $MOS6502_REF / $APPLE2KIT_REF (a tag or branch) kept in $TMPDIR.
 PACKAGES_OUT="${TMPDIR:-/tmp}/ro_packages"
 mkdir -p "$PACKAGES_OUT"

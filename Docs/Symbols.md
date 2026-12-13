@@ -135,49 +135,30 @@ address); a `guess` adds `_Q`. One name for Swift and the debugger. Each
 `.sym` file is one map's symbols, its parent's included
 (`Variant.symbols.named`).
 
-## Native code by name
+## Code by name
 
-The native routines are methods of `Engine` (the machine as a native sees
-it: memory `m`, registers `r`, the input devices). `m` is Apple2Kit's `RAM`
-by the map of the world's engine, the CPU's own memory with every symbol of
-the map as a property:
+Swift code reads and writes memory by the symbols, never by number. The
+loader's natives (the menu's drawing, Natives/MenuDrawing.swift) see
+memory as Apple2Kit's `RAM` by the loader's map, the CPU's own bytes with
+every symbol of the map as a property:
 
 ```swift
-m.robotX = m.objX[body]           // a Byte is a UInt8, a Table indexes from its address
-m.drawX = m.robotX &+ 3
+m.drawX = m.robotX &+ 3           // a Byte is a UInt8, a Table indexes from its address
 m.spritePointer = m.blankSprite   // a Word is an Int, a Sprite its address
-drawSprite(colour: 4)
 ```
 
-`Engine` is written for any engine's map (`Engine<Map>`), and each native
-for the symbols it needs: engine main's routines for what every world has
-(`extension Engine`), the robot drawing for the names the engines share
-(`extension Engine where Map: EngineSymbols`), the levels' own routines for
-`LevelsSymbols`. The compiler makes a version of each for the engines that
-run it, the addresses folded in; `Natives<Map>` lists them for an engine
-and `Native.all(variant)` has the list of each.
+Code that looks at a memory image (the model, the viewer, the machine's
+observers, the reverse burn, the checks) reads the symbols every world has
+straight from the array, `mem[\.currentRoom]`, `mem[\.objRoom, o]`,
+`mem[\.lineX1]`, and an engine's own through its map:
+`world.engine.symbols.wireTo.address`. Code for several engines is generic
+over the protocol of the symbols it needs (`EngineSymbols`, `ToolSymbols`,
+`ChipWireSymbols`, `ChipSymbols`).
 
-Routines that take a variable as a parameter pass its symbol
-(`limit(\.moveDX, to: \.limitX)`, then `m[move]`). Code that looks at a
-memory image (the model, the viewer, the checks) reads the symbols every
-world has straight from the array, `mem[\.currentRoom]`,
-`mem[\.objRoom, o]`, and an engine's own through its map:
-`world.engine.symbols.wireTo.address`.
-
-`m.robotX` compiles to a load of the address from the engine's map and a
-byte access: `RAM`'s accessors are the kit's, `@inlinable`, so the
-compiler folds the key path into the native's own code, which needs an
-optimised build (Release; the scripts in Data build with `-O -wmo`). One
-pitfall: in code for any engine's map (`Engine<Map>`) the compiler now and
-then leaves a key path to be made at every call – it did for
-VERTICAL_LINE_END, written by its address now. A symbol passed from one
-native to another goes as its address (`limit(m.address(\.moveDX), …)`),
-not as a key path. Measured 2026‑11‑14 (v1.1, three robots in the room):
-the native DRAW_ROBOTS takes 2.9 µs a call, 12.8 µs while the canvas's
-layers are kept (11.1 µs and 20.1 µs with the app's own single map
-before); a tick of Level 1 1.55 ms of the Mac's time (1.94 ms). In Debug
-builds the natives go through the key path at every access, many times
-slower.
+`RAM`'s accessors are the kit's, `@inlinable`, so the compiler folds the
+key path into the code that uses it, which needs an optimised build
+(Release; the scripts in Data build with `-O -wmo`). In Debug builds the
+key path is made at every access, many times slower.
 
 ## The loader's check
 
@@ -204,25 +185,19 @@ frames and ticks are identical with and without natives.
 
 ## Natives
 
-> **Since 2026‑11‑25:** `Native` is the four natives that say where their code draws (DRAW_TEXT, big text too, DRAW_SPRITE, DRAW_ROBOTS, DRAW_ROBOT_INTERIOR: a name, the routine and its `drawing`), checked by their own routine's fingerprint alone (no `uses`); `Engine`, `Natives<Map>`, `Native.Flags` and the Swift ports are removed, and so is `native_check`. The maps keep every symbol. What follows describes the earlier natives.
-
-`Natives.all` (Natives/Natives.swift; the ports beside it in RobotOdyssey/Natives)
-lists each native of an engine: the routine it takes over, the routines it reproduces
-besides (`uses` – what it calls or falls into, e.g. READ_INPUT uses the
-object motion), what it is (`Native.Flags`), the method to run (`run`) and,
-for one that draws on layer 3, what it draws (`drawing`). The flags:
-`leavesRegisters`, callers use the registers it leaves (compared by
-native_check); `drawsOnLayer3`, its drawing goes on the native layer
-(Frontends.md "The native layer"). The texts, sprites, plots and lines
-(DRAW_TEXT, DRAW_BIG_TEXT, DRAW_SPRITE, PLOT, HORIZONTAL_LINE,
-VERTICAL_LINE) are natives with no `run`: the original code runs, and the
-machine follows its drawing onto layer 3. A native may report the cycles the
-original takes (`Engine.elapsed`; PLAY_SOUNDS does) and the sounds it
-played (`Engine.sounds`). Each routine of a native that runs has its code
-ranges and MD5 in the symbol maps; one that only draws on layer 3 needs the
-fingerprints its routine has (DRAW_TEXT and DRAW_BIG_TEXT change their own
-code and have none). The viewer lists them all in one list, a switch each,
-those on layer 3 marked.
+`Native.all(variant)` (Natives/Natives.swift) lists the engine's natives of
+a variant: each a name (its routine's, also its switch's), the routine and
+its `drawing` – the texts (DRAW_TEXT, big text too), the sprites' layer
+(DRAW_SPRITE_COLOUR, DRAW_ROBOTS) or the wires (DRAW_WIRES,
+DRAW_SOLDER_WIRE); `also`, further routines it stands at (DRAW_CHIP_WIRE,
+the engine's copy of DRAW_WIRES's wire drawing); `onJump`, also where a
+JMP reaches it (DRAW_SPRITE_COLOUR's tail calls). The code always runs as
+the original; a native says where it draws (Frontends.md "The native
+layer"). Each routine has its code ranges and MD5 in the maps, checked by
+`CodeCheck` (above): a routine of a native's `also` that differs is left
+out on its own. DRAW_TEXT changes its own code and has no fingerprint. The
+viewer lists them in the sidebar, a switch each, with the layer each draws
+on.
 
 ## Mapping a new routine
 
@@ -237,9 +212,9 @@ those on layer 3 marked.
 3. `Data/ro_symbols.sh --code` on the v1.0 and v1.1 disks prints its MD5 in
    every variant (and whether all worlds agree); copy them in. Where the
    versions differ, the routine gets its value in the initialiser.
-4. Port it as a method of `Engine` (for the maps that have its symbols), add
-   it to `Natives.all` with what it uses, and run `Data/native_check.sh` on
-   both versions.
+4. If a native is to stand at it, add it to `Native.all` with its
+   `drawing`, and check that the worlds run the same with the native on
+   and off: cycles and all 64K equal.
 5. `Data/ro_symbols.sh` rewrites the `.sym` files.
 
 ## Symbol files

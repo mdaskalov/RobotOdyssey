@@ -1,4 +1,4 @@
-# Robot Odyssey – Swift port: findings and plan
+# Robot Odyssey – Swift port: findings
 
 Reverse engineering of *Robot Odyssey I* for the Apple II (The Learning
 Company, 1984), working from the original disk images, with the goal of a
@@ -8,128 +8,112 @@ faithful Swift version.
 |---|---|
 | [DiskLayout.md](DiskLayout.md) | disks and versions, the custom loader, every file on the v1.x disks, saved games |
 | [WorldFormat.md](WorldFormat.md) | the world image $6000‑$94FF: objects, sprites, rooms, walls, texts, wires, colours, font, exact drawing rules |
-| [Engine.md](Engine.md) | memory map, the main loop (tick), draw phase, timing, the hybrid engine, porting strategy |
+| [Engine.md](Engine.md) | memory map, the main loop (tick), draw phase, timing, chips and reverse burning, the machine and its natives, verification |
 | [Robots.md](Robots.md) | robot drawing ($D2BC/$D72B): robot state, the three engine builds, the random generator, verification |
-| [Sound.md](Sound.md) | the sound player: the queue, tone and noise loops, every world's sounds, the native port and the speaker |
+| [Sound.md](Sound.md) | the sound player: the queue, tone and noise loops, every world's sounds, the app's speaker stream |
 | [CopyProtection.md](CopyProtection.md) | the copy protection: the E7 bitstream on track 1, the checks, the flag that turns off the soldering pen, the cracked dumps |
 | [Loader.md](Loader.md) | the loader in the app: boot stage 2, the loader and the menu as 6502 code with a native boot, RWTS and disk drive; the storage disk; following the game into the next world |
 | [Symbols.md](Symbols.md) | the symbol maps: how the code is shared between worlds and versions, names and addresses, the loader's code check, mapping a new routine, the `.sym` files in Mariani's debugger |
-| [Frontends.md](Frontends.md) | plan: switches for the natives with a live check against the original, the native layer (the Mac drawing the texts, sprites, plots and lines over the rest of the page) beside the Apple's, modern sound |
-| [Codebase.md](Codebase.md) | the Swift sources: packages and targets, each folder and file, how a room gets from the disks to the canvas, what was cleaned up and what is left |
+| [Frontends.md](Frontends.md) | the Apple's output and the Mac's: the display, the natives' switches, the native layer (the Mac drawing the texts and the wires over the page, the sprites on a layer of their own), sound, input and the mouse |
+| [Codebase.md](Codebase.md) | the Swift sources: packages and targets, each folder and file, how a room gets from the disks to the canvas, what is left |
 | [../Data/README.md](../Data/README.md) | the Python tools, extracted data, Mariani symbol files |
 
-## Current status (2026‑11‑01)
+## Current status
 
-* **Viewer app** (macOS, SwiftUI): opens the v1.0/v1.1 disk images and storage
-  disks, shows all nine worlds and the saved games room by room, with
-  the sidebar's *Current Room*, hover read‑out and exits; the rooms in an 8×8 grid or on a map
-  of how they connect.
-* **The game runs and can be played.** Each world's main loop
-  runs on the 6502 emulator as in the game, tick after tick at the original
-  speed (4‑7 ticks/s, paced by CPU cycles at 1.0205 MHz): robots, circuits
-  and the worlds' own code animate. Any room can be watched. With *Play*
-  the keyboard goes to the game (I J K M or the arrow keys, space, `?`,
-  Esc…) and the view follows the player. Each version's disks have a game
-  of their own, started in its Level 1 (or another of the menu's worlds)
-  and kept while another is played; at launch Level 1 of the newest
-  version is selected (2.0, then 1.1, then 1.0). Each tick's page is on screen as
-  the tick starts (a tick earlier than on the Apple). (*Smooth*, the
-  in‑between frames, is gone on branch `layers`.)
+* **The apps** (SwiftUI): the Mac app opens the disk images of v1.0, v1.1
+  and v2.0 (any format Apple2Kit reads: .dsk/.do/.po, .nib, .woz) and
+  storage disks, shows all worlds and the saved games room by room, with
+  the sidebar's *Current Room*, hover read‑out and exits; the rooms in an
+  8×8 grid or on a map of how they connect; the details list a world's
+  wall types, sprites, objects, robots, chips, wires, sounds and texts.
+  The iPhone/iPad and Apple TV apps play the game full screen (below).
+* **The game runs and can be played.** Each world's main loop runs on the
+  6502 emulator as in the game, tick after tick at the original speed (4‑7
+  ticks/s, paced by CPU cycles at 1.0205 MHz): robots, circuits and the
+  worlds' own code animate. Any room can be watched. With *Play* the
+  keyboard goes to the game (I J K M or the arrow keys, space, `?`, Esc…)
+  and the view follows the player. Each version's disks have a game of
+  their own, started in its Level 1 (or another of the menu's worlds) and
+  kept while another is played; at launch Level 1 of the newest version
+  is selected (2.0, then 1.1, then 1.0). Each tick's page is on screen as
+  the tick starts (a tick earlier than on the Apple), and *Smooth
+  Movement* shows in‑between frames (Engine.md).
+* **The original code runs everywhere.** Every engine and world routine
+  runs as the original 6502 code, memory, registers and cycles the
+  original's: the game runs at the Apple's pace. Natives only say where
+  the code draws (the native layer, below); the loader has natives for the
+  hardware it talks to.
 * **The loader runs** (Loader.md): where a world hands back to it, the
   Apple boots again and boot stage 2, the loader and the menu run as 6502
   code, with natives for the boot ROM, RWTS on a disk drive (the program
   sides, a storage disk) and the copy checks. The next level, the menu and
   its worlds, saving and restoring games, loading and saving chips work as
-  on the Apple, prompts included; the viewer follows the game into the
-  world the loader starts. Saved games go to `save.dsk` (or the first
-  storage disk loaded; made if there is none), kept in the app's
-  Application Support folder and loaded from there at launch.
+  on the Apple, prompts included; the drive takes the disk the loader asks
+  for. The viewer follows the game into the world the loader starts.
+  Saved games go to `save.dsk` (v2.0: `save-2.0.dsk`; or the first storage
+  disk loaded; made if there is none), kept in the disk's own format in the
+  app's Application Support folder and loaded from there at launch. The
+  intro is skipped (PLAY_INTRO; its switch lets it play), and the menu's
+  drawing (DRAW_PICTURE, XOR_BLOCK) runs as natives, so the intro's tunes
+  don't wait for its pictures.
+* **The native layer** (Frontends.md): Apple2Kit's natives run where a JSR
+  calls a routine and say where its code draws. Each page in four layers –
+  the page in memory, the texts (drawn by the Mac at its resolution in a
+  modern monospaced font, SF Mono Medium, at the Apple's letter size), the
+  wires (drawn by the Mac, routed out of their pins) and over them the
+  sprites and robots as their original code draws them, shown as the Apple
+  shows them in the display mode. Each native has its switch in *Native
+  routines*; off, the Apple's pixels.
 * **Input:** the Apple's keyboard, joystick (paddle timers by CPU cycles),
   buttons and mouse card are Apple2Kit's; the viewer uses the keyboard and a
   game controller as the joystick (the further the stick is pushed, the
   faster the player moves, by the game's own joystick table). The mouse
-  (Frontends.md "Input") is an Apple mouse card (Apple2Kit's `MouseCard`, slot 4) for
-  the game's own mouse mode: in *Play* a press of ⌘ alone hides the
-  pointer, the mouse walks the player at the game's pace
-  (at most 7 across and 15 up or down a tick, walls stop it), its button is
-  the game's, one tick per press as the space key (take, drop, the
-  toolbox, the remote, the soldering pen); ⌘ gives it back.
-* **The 6502** (the `MOS6502` package, github.com/mdaskalov/MOS6502, with its
-  README; in the project since 2026‑11‑03): the NMOS 6502 as AppleWin/Mariani runs it – all 256 opcodes,
-  the undocumented ones too, as `Opcode` values (no more parsed table),
-  AppleWin's cycles, each read or write on its bus cycle. Against
-  AppleWin's own `cpu6502.h` (the package's `Data/cpu_check.sh`): 2.56 M random
-  instructions identical but where AppleWin's results aren't the 6502's
-  (DCP/ISC's carry on a wrap, ARR in decimal mode; those match Tom Harte's
-  SingleStepTests).
-* **Hybrid engine:** level and room code always runs as original 6502 code;
-  ported to Swift so far: the robot drawing, the input (READ_INPUT,
-  DETECT_JOYSTICK and the levels' player routines), the object motion (moving objects across
-  rooms, walls, screen edges, Engine.md "Input") and the sound player.
-  Each native has a switch in the sidebar's *Native routines*
-  (under *Engine*, with *All*; the loader's under *Loader*), kept between launches; off, the original code runs there from the
-  next instruction on (Frontends.md). The loader's intro skip (PLAY_INTRO)
-  has one too: off, Robotropolis' intro plays as on the Apple. The menu's
-  drawing (DRAW_PICTURE, XOR_BLOCK) runs as natives too, so the intro's
-  tunes don't wait for its pictures (Loader.md), and the loader's texts
-  (CHAR_OUT) are on the native layer (since 2026‑11‑20).
-* **Since 2026‑11‑23:** every engine routine runs as the original 6502
-  code, memory, registers and cycles the original's: the game runs at the
-  Apple's pace. The Swift ports of movement, input, the robot drawing,
-  PLAY_SOUNDS and the plots and lines are removed, with `native_check`,
-  `layer_check` and (2026‑11‑25) `robot_check`. The loader's natives stay.
-* **The native layer** (Frontends.md, 2026‑11‑25): Apple2Kit's natives run
-  where a JSR calls a routine and say where its code draws. Each page in
-  three layers – the page in memory (the Apple's pixels without the
-  natives' drawings), the natives' texts drawn by the Mac at its
-  resolution in a modern monospaced font (SF Mono Medium) at the Apple's
-  letter size, and over them the sprites and robots as their original
-  code draws them, on a layer of their own, shown as the Apple shows them
-  in the display mode, the bytes it wrote opaque. Each has its switch in *Native routines*, marked; off, the Apple's
-  pixels.
-* **Sound** (Sound.md): PLAY_SOUNDS runs as the original 6502 code (on
-  main a native until 2026‑11‑23), its clicks recorded to the cycle; the
-  game waits while a sound plays, as on the Apple. The viewer makes the
-  speaker's sound from the clicks (Machine ▸ *Sound*), streamed to the
-  cycle as the machine runs, so every click keeps its time
-  (since 2026‑11‑03; before, the loader's were played a tune at a time once
-  it had ended, seconds after its picture).
-  The 37 sounds of the worlds' tables are named in `GameSounds`.
+  (Frontends.md "Input") is an Apple mouse card (Apple2Kit's `MouseCard`,
+  slot 4) for the game's own mouse mode: in *Play* a press of ⌘ alone hides
+  the pointer, the mouse walks the player at the game's pace (at most 7
+  across and 15 up or down a tick, walls stop it), its button is the
+  game's, one tick per press as the space key (take, drop, the toolbox, the
+  remote, the soldering pen); ⌘ gives it back.
+* **The 6502** (the `MOS6502` package, github.com/mdaskalov/MOS6502, with
+  its README): the NMOS 6502 as AppleWin/Mariani runs it – all 256 opcodes,
+  the undocumented ones too, as `Opcode` values, AppleWin's cycles, each
+  read or write on its bus cycle. Against AppleWin's own `cpu6502.h` (the
+  package's `Data/cpu_check.sh`): 2.56 M random instructions identical but
+  where AppleWin's results aren't the 6502's (DCP/ISC's carry on a wrap,
+  ARR in decimal mode; those match Tom Harte's SingleStepTests).
+* **Sound** (Sound.md): PLAY_SOUNDS runs as the original 6502 code, its
+  clicks recorded to the cycle; the game waits while a sound plays, as on
+  the Apple. The viewer makes the speaker's sound from the clicks
+  (Machine ▸ *Sound*), streamed to the cycle as the machine runs, so every
+  click keeps its time. The 37 sounds of the worlds' tables are named in
+  `GameSounds`.
+* **Chips** (Engine.md, *Chips*): the details' *Chips* list the 8 chips;
+  one chosen opens `ChipView` over the room: its schematic laid out by
+  `CircuitPlacer` with live values, nested chips opened, and a listing of
+  every connection. In v2.0's Innovation Lab the burner also works in
+  reverse: a chip's circuit is built in an empty prototype (Engine.md,
+  *Reverse burning*).
 * **Copy protection** (CopyProtection.md): the worlds skip the soldering
   pen unless the loader's flag says the disk passed the check; the app
   loads every world with the flag set, as an original disk does.
 * **Symbol maps** (Symbols.md): every address the Swift code uses is in
   `RobotOdyssey/Symbols`: what every world has in `GameSymbols`, each
   engine's own in a class of it (`LevelsSymbols`, `KitSymbols`,
-  `LabSymbols`), the loader, Level 1's code; the native routines use the names
-  (`m.robotX = m.objX[body]`) and the Mariani `.sym` files are written from
-  the maps. The loader tells the version by its file table and, loading a
-  world, checks the fingerprint of every routine a native replaces: a
-  routine that differs (a modified disk) runs as 6502 code, an unknown
-  version runs on the original code only. What a map is made of (the kinds
-  of symbol, a place per variant, fingerprints, memory by name, the `.sym`
-  writer) is Apple2Kit's since 2026‑11‑14, for other games too; the app
-  takes the kit from the working copy beside it (`../Apple2Kit`, a local
-  package) while that part of the kit is being made.
-* **Verified (main, before branch `layers`):** every native routine against the original code
-  (`Data/native_check.sh`, removed on `layers`), per drawn room, per direct call (memory, and
-  registers and flags for the routines the worlds' code calls; cycles and
-  speaker clicks for the sound) and over whole ticks with and without input:
-  v1.1 542 frames, 360 ticks, 2,700 ticks with input, 45,480 calls (1.17 M
-  clicks); v1.0 with the two saved games 670 frames, 440 ticks, 3,300 ticks
-  with input, 56,120 calls (1.44 M clicks) – all identical.
+  `LabSymbols` and v2.0's), the loader, Level 1's code; the natives use the
+  names and the Mariani `.sym` files are written from the maps. The loader
+  tells the version by its file table and, loading a world, checks the
+  fingerprint of every routine a native stands in for: a routine that
+  differs (a modified disk) runs without its native, an unknown version on
+  the original code only. What a map is made of (the kinds of symbol, a
+  place per variant, fingerprints, memory by name, the `.sym` writer) is
+  Apple2Kit's, for other games too.
 * **Saved games** are read as RESTORE_GAME restores them: the header is a
-  slot's last page (until 2026‑11‑01 the page before the slot was read),
-  the engine and the level code come from the program disk
-  (DiskLayout.md). `Data/loader_check.sh` checks the loader: next levels,
-  menu, save, restore (equal to `WorldBuilder`'s saved game after a tick),
-  a new storage disk, the intro played (its tunes streamed as the viewer
-  does them), the game's sounds played as the viewer does (no pause, no
-  click), the menu's drawing natives call by call, the loader's texts on
-  the native layer; v1.0 and v1.1.
-* **Next:** porting the tick's engine routines one by one (grabbing, linked
-  objects, robots, wires, gates, chips), each checked tick by tick against
-  the original.
+  slot's last page, the engine and the level code come from the program
+  disk (DiskLayout.md). `Data/loader_check.sh` (v1.0, v1.1) and
+  `Data/loader_check20.sh` (v2.0) check the loader: next levels, menu,
+  save, restore (equal to `WorldBuilder`'s saved game after a tick), a new
+  storage disk, the intro played, the game's sounds, the menu's drawing
+  natives call by call, the loader's texts on the native layer.
 
 ## What we know so far
 
@@ -173,56 +157,38 @@ faithful Swift version.
   joystick when they change. Keys move the player by one step a tick
   (7 across, 16 up or down, 1 with Ctrl); the movement keys are a table
   each world sets (Engine.md "Input").
-* **Hybrid engine.** The original code runs on the 6502 emulator with the
-  language card; engine routines are replaced by native Swift routines one at
-  a time, each bound to the MD5 of the code it replaces and checked byte for
-  byte against it. The robot drawing is the first (Robots.md); level and room
-  code stays original. The viewer runs each world's main loop and shows any
-  room as the world's own draw phase draws it, so robots, puzzle sprites and
-  code rooms look and move as in the game.
+* **The original code, with natives.** The game runs as its original
+  6502 code on the emulator with the language card, every routine of it;
+  Apple2Kit's natives at a few engine routines only say where their code
+  draws (the texts, the wires, the sprites and robots), each bound to the
+  MD5 of the code it stands in for. The viewer runs each world's main loop
+  and shows any room as the world's own draw phase draws it, so robots,
+  puzzle sprites and code rooms look and move as in the game.
 
 ## Plan
 
-**Phase 1 – data and viewer (done)**
-- [x] disk access with the game's sector order, file table, world catalog
+**Data and viewer (done)**
+- [x] disk access with the game's sector order, file table, world catalog;
+      any disk image format (Apple2Kit's `DiskSectors`)
 - [x] world format, extraction script, JSON/PNG output
 - [x] 6502 emulator (Python and Swift) for level transitions and tests
-- [x] Swift viewer: open the .dsk images (and storage disks), browse worlds
-      and rooms by number, follow exits, inspect objects/texts/wires
+- [x] Swift viewer: open the disk images (and storage disks), browse worlds
+      and rooms by number or on the map, follow exits, inspect
+      objects/texts/wires
 - [x] Mariani symbol files
 - [x] the loader's set‑up after loading (chips, chip table), restoring saved
       games (header), v1.0's file lengths
 
-**Chip view (viewer, planned)** – a *Chips* section below the rooms. The
-chips are netlists without coordinates (the lab's placement is lost when a
-chip is burned), so it comes in two stages:
-- [x] stage 1 (v2.0) – the details' *Chips* and `ChipView` over the room
-      (Engine.md, *Chips*, *In the viewer*); v1.x needs `ChipSymbols` in
-      its maps. Was planned as: a Swift parser for the chip bytecode
-      (`Data/ro_chip_disasm.py` as reference, checked against
-      `Data/Extracted/v1.1/chips.txt`); the 8 chip slots as 8‑pin boxes
-      (directions from $F008, live pin values, empty slots greyed); the
-      selected chip's parts in program order like `chips.txt`, every input
-      and output with its live value, nested chips foldable. Inputs are bytes
-      inside the program, so in *Game* mode re‑reading $D000‑$EFFF (bank 1)
-      each tick animates it. Doubles as the reference view for porting $F56B.
-- [x] stage 2, first version – a schematic with automatic layout (no
-      timing shown yet). Was planned as: after $F56B is understood, a
-      schematic with automatic layout
-      (layers left to right from the input pins, feedback cut at the
-      flip‑flops, fewer crossings, nested chips as boxes), showing the timing
-      too (the extra tick across a nested chip's pins)
-
-**Phase 2 – understand the engine**
-- [ ] name every routine of the tick (start from `RobotOdyssey.sym`)
-- [x] robot drawing: exteriors and interiors in all three engine builds
-- [ ] robots: thrusters, bumpers, grabbers, antennas, batteries (behaviour)
-- [ ] circuits: gate types ($8CB7), flip‑flops, chips and burning (lab),
-      the $7780 table and the chip pin lines ($8A82) – known so far: 8 chip
-      programs at $D000 + $400n, run up to opcode 7 by $F56B; their bytecode
-      (PC CHP format) and the pin direction table $F008 are decoded
-      (Engine.md "Chips", `Data/ro_chips.py`); v2.0's interpreter read
-      and mapped, the lab's burner mapped (v2.0, `InnovationLab20Symbols`)
+**Chips**
+- [x] the details' *Chips* and `ChipView` over the room (Engine.md,
+      *Chips*, *In the viewer*), v2.0: a Swift parser for the chip
+      bytecode (`Data/ro_chip_disasm.py` as reference), the selected
+      chip's parts with their live values, nested chips opened, a listing
+      of every connection; v1.x needs `ChipSymbols` in its maps
+- [x] a schematic with automatic layout (`CircuitPlacer`, shared with the
+      reverse burn), wires routed by `WireRouter`
+- [ ] the timing in the schematic (the extra tick across a nested chip's
+      pins)
 - [x] the burner in reverse (v2.0, native BURN_BUTTON): a chip with a
       program in the socket and an empty prototype – the burn button builds
       the chip's circuit in the prototype from the toolbox's parts, nested
@@ -230,11 +196,19 @@ chip is burned), so it comes in two stages:
       nothing changed when it can't be done; the prototype's body flashes
       as a burnt chip does (BURN_FLASH in Swift), the circuit appearing
       after the last flash; Wipe (Chips pane) empties the chip chosen
-      last: the prototype into the toolbox, a chip by BURN_EMPTY_CHIP; the
-      prototype shown in the Chips pane as a burn of it would make it now
-      (the burner's compile on a copy); BURN_BUTTON and BURN_FLASH
-      switchable in the natives list (Engine.md,
-      *Reverse burning*; `Data/reverse_burn_check.sh`)
+      last; BURN_BUTTON and BURN_FLASH switchable in the natives list
+      (Engine.md, *Reverse burning*; `Data/reverse_burn_check.sh`)
+
+**Understand the engine**
+- [ ] name every routine of the tick (start from `RobotOdyssey.sym`)
+- [x] robot drawing: exteriors and interiors in all three engine builds
+- [ ] robots: thrusters, bumpers, grabbers, antennas, batteries (behaviour)
+- [ ] circuits: gate types ($8CB7), flip‑flops, chips and burning (lab),
+      the $7780 table and the chip pin lines ($8A82) – known: 8 chip
+      programs at $D000 + $400n, run up to opcode 7 by $F56B; their bytecode
+      (PC CHP format) and the pin direction table $F008 are decoded
+      (Engine.md "Chips", `Data/ro_chips.py`); v2.0's interpreter read
+      and mapped, the lab's burner mapped (v2.0, `InnovationLab20Symbols`)
 - [x] input: keyboard, joystick, buttons, movement keys (Engine.md "Input")
 - [x] object motion: moving across rooms, walls, screen edges
 - [ ] player: grabbing, entering robots, remote control/solder pen
@@ -248,38 +222,28 @@ chip is burned), so it comes in two stages:
       tick, which its demo engine calls, as the main loop (DiskLayout.md,
       *Robotropolis Preview*), without natives (its windows draw over the
       sprites on the page) and shown as it starts but in Play, where its
-      demo runs from its start each time the world is chosen; its storage disk (`save-2.0.dsk`): saving, *C*,
-      restoring from the menu, its saved games in the sidebar
-      (`WorldBuilder20.savedGames`, the loader's restore); the loader's
-      texts on the texts' layer. Not yet: chips on a v2.0 storage disk run through the loader's
-      own code but aren't checked
+      demo runs from its start each time the world is chosen; its storage
+      disk (`save-2.0.dsk`): saving, *C*, restoring from the menu, its
+      saved games in the sidebar (`WorldBuilder20.savedGames`, the loader's
+      restore); the loader's texts on the texts' layer
+- [ ] chips on a v2.0 storage disk: they run through the loader's own code
+      but aren't checked
 
-**Phase 3 – port the game logic**
+**The game**
 - [x] `Machine`: original code on `CPU6502` with language card banks, soft
-      switches and native routines (traps); each world's draw phase runs
-- [x] whole ticks on `Machine` (`GameLoop`, the reference engine): every
-      world's main loop runs as in the game – without input so far
-- [x] input: keyboard ($C000), joystick (paddle timers) and buttons in
-      `Machine`; the world's exit to the loader stops `GameLoop`
-- [ ] native Swift engine, routine by routine – done: robot drawing, input
-      (READ_INPUT, the levels' player routines), object motion
-- [x] per‑routine checks: native vs original on random states and every
-      drawn frame (`Data/native_check.sh`)
-- [x] lock‑step over whole ticks without input: native vs original, memory,
-      bank 1 and screen after every tick (`native_check`, 40 ticks per world)
-- [x] the same with input sequences (keys, joystick, buttons; 300 ticks per
-      world) – this is what guarantees that circuits behave identically
-- [x] natives take no cycles (but PLAY_SOUNDS): faster where they run, by
-      design (2026‑11‑03); what a tick does stays the original's
-- [x] tick pacing: authentic (cycle based, in the viewer)
+      switches and natives; each world's draw phase runs
+- [x] whole ticks on `Machine` (`GameLoop`): every world's main loop runs
+      as in the game, with input
+- [x] input: keyboard ($C000), joystick (paddle timers), buttons and the
+      mouse card in `Machine`; the world's exit to the loader runs the loader
+- [x] tick pacing: authentic (cycle based), with in‑between frames
 - [ ] tick pacing: fixed rate, fast
-
-**Phase 4 – the game**
-- [x] keyboard (viewer *Play*)
+- [x] keyboard (viewer *Play*), game controller as joystick, the mouse
 - [x] sound (Sound.md)
 - [x] menu, level changes, save/load (the original loader, Loader.md)
-- [x] game controller as joystick
-- [ ] optional extras: larger window, zoom, better colours, debugging tools
+- [x] the native layer: texts, wires, sprites and robots (Frontends.md)
+- [x] iPhone, iPad and Apple TV apps
+- [ ] modern sound by sound number (Frontends.md, *Sound*)
 
 ## The viewer app
 
@@ -333,8 +297,7 @@ other form an island, the player's first; rooms without exits (robot
 interiors, chip and code rooms) follow as in the grid.
 `Data/ro_map.sh` prints every world's map as text, with how many exits it
 shows (v1.1: Level 1 64 of 72, Level 2 136/170, Level 3 87/118, Level 4
-174/192, Level 5 76/93; before leaving out the robots' interiors and $3F,
-growing breadth first from the player's room showed 60, 132, 80, 155, 70). The map keeps
+174/192, Level 5 76/93). The map keeps
 the selected room in view while it is what the panel shows (its middle), so
 when playing it follows the player; scrolled to the other sections, the panel
 stays there. Arrow keys
@@ -519,7 +482,6 @@ and a tap Return; inspecting, a swipe goes to the room next door and a tap
 back to the map. A hardware keyboard and a game controller work as on the
 Mac.
 
-Not there yet: a tvOS app icon and top shelf image (the asset catalog has
-the Mac's only), opening other disk images (only those in the bundle), and
-storage that lasts – tvOS may purge the app's Application Support folder,
-where `StorageDisks` keeps the games saved.
+Not there yet on the Apple TV: opening other disk images (only those in
+the bundle), and storage that lasts – tvOS may purge the app's Application
+Support folder, where `StorageDisks` keeps the games saved.
