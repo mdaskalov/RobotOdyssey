@@ -1,4 +1,5 @@
 import Apple2Kit
+import CoreGraphics
 import Foundation
 import MOS6502
 
@@ -142,8 +143,9 @@ nonisolated struct ReverseBurn {
         case flipFlopOutput(Int, Int), flipFlopInput(Int, Int)
         /// Part p's (a nested chip) pin, by its stored index.
         case chipPin(Int, Int)
-        /// Node n's input (middle) and outputs (top and bottom).
-        case nodeInput(Int), nodeTop(Int), nodeBottom(Int)
+        /// Node n's input (middle) and its outputs 0 and 1 (top and bottom,
+        /// or the other way round: `Plan.swapped`).
+        case nodeInput(Int), nodeOutput(Int, Int)
 
         /// The part or node it is on (`Item`); nil: a pin.
         var item: Item? {
@@ -151,7 +153,7 @@ nonisolated struct ReverseBurn {
             case .pin: nil
             case .gateOutput(let p), .gateInput(let p, _), .flipFlopOutput(let p, _), .flipFlopInput(let p, _),
                  .chipPin(let p, _): .part(p)
-            case .nodeInput(let n), .nodeTop(let n), .nodeBottom(let n): .node(n)
+            case .nodeInput(let n), .nodeOutput(let n, _): .node(n)
             }
         }
     }
@@ -159,6 +161,24 @@ nonisolated struct ReverseBurn {
     /// A part of the program or a node: what is put in the prototype.
     private enum Item: Hashable {
         case part(Int), node(Int)
+    }
+
+    /// A source and the ends its value goes to.
+    private typealias Net = (from: End, to: [End])
+
+    /// The circuit as it is built: the wires in the order they are made,
+    /// the nodes, where each part and node goes (object x and y) and how
+    /// it lies.
+    private struct Plan {
+        var wires: [(End, End)] = []
+        var nodes = 0
+        var places: [Item: (x: Int, y: Int)] = [:]
+        /// Gates upside down: output at the bottom, inputs on top (odd TOOLBOX_GATE kinds).
+        var down: Set<Int> = []
+        /// Gates whose inputs are the other way round (input k on pin 1 - k).
+        var swapped: Set<Int> = []
+        /// Nodes whose output 0 is the bottom one.
+        var flipped: Set<Int> = []
     }
 
     /// Why it can't be done.
@@ -209,12 +229,13 @@ nonisolated struct ReverseBurn {
     /// written (chips 0-3), bank 2 (the engine's).
     private static let bank1: UInt16 = 0xC08B, bank2: UInt16 = 0xC083
 
-    /// Where the parts go in the prototype's room: object x and y (y up)
-    /// between the inner pins on the walls, below the top wall and above
-    /// a gate's input pins over the bottom wall.
-    private static let left = 0x12, right = 0x76, bottom = 0x1C, top = 0x98
-    /// Rows of parts at most, and parts in a row before they overlap.
-    private static let rows = 5, perRow = 8
+    /// Where the parts go in the prototype's room, in screen units (x two
+    /// pixels an object x, y one line, up): between the inner pins on the
+    /// walls, the top wall and the bottom wall; the grids tried there, the
+    /// first with room enough (cells for a fifth more parts) – the last
+    /// overlaps.
+    private static let area = CGRect(x: 0x11 * 2, y: 0x12, width: (0x7B - 0x11) * 2, height: 0xAA - 0x12)
+    private static let grids = [(8, 5), (9, 6), (10, 7), (11, 8), (12, 9)]
 
     private let apple: Apple2Machine
     private var cpu: CPU6502 { apple.cpu }
@@ -375,7 +396,8 @@ nonisolated struct ReverseBurn {
     private mutating func build() throws {
         guard let program else { throw Failure.unsupported }
         let parts = program.parts.filter { $0.kind != .node }
-        let (wires, nodes) = try wiring(program, parts)
+        let nets = try wiring(program, parts)
+        let nodes = nets.reduce(0) { n, net in n + (net.to.count > 1 ? net.to.count - 1 : net.from.item == nil && net.to[0].item == nil ? 1 : 0) }
         // Enough of everything?
         let gates = parts.filter(\.kind.isGate).count, flipFlops = parts.filter { $0.kind == .flipFlop }.count
         let nested = parts.filter { $0.kind == .chip }
@@ -390,11 +412,11 @@ nonisolated struct ReverseBurn {
         defer { for (s, v) in zip(kept, values) { self[s] = v } }
 
         let room = Int(self[\.objRoom, prototypePins[0]])
-        let places = layout(parts: parts.count, nodes: nodes, wires: wires)
+        let plan = plan(parts, nets)
         var objects: [Item: Int] = [:]
         var spareChips = chips[...]
         for (p, part) in parts.enumerated() {
-            let (x, y) = places[.part(p)]!
+            let (x, y) = plan.places[.part(p)]!
             switch part.kind {
             case .flipFlop:
                 let half = try make(\.toolboxFlipFlop, left: \.flipFlopsLeft)
@@ -407,15 +429,17 @@ nonisolated struct ReverseBurn {
                 try burn(part.nested!, into: object, outside: program)
                 objects[.part(p)] = object
             default:
-                guard let kind = (0 ..< 8).first(where: { Int(self[\.toolboxGateKinds, $0]) == Self.opcode(part.kind) })
+                // Even kinds up, odd ones upside down.
+                let down = plan.down.contains(p) ? 1 : 0
+                guard let kind = (0 ..< 8).first(where: { Int(self[\.toolboxGateKinds, $0]) == Self.opcode(part.kind) && $0 % 2 == down })
                 else { throw Failure.unsupported }
                 cpu.a = UInt8(kind)
                 objects[.part(p)] = try make(\.toolboxGate, left: \.gatesLeft)
             }
             try place(objects[.part(p)]!, room: room, x: x, y: y)
         }
-        for n in 0 ..< nodes {
-            let (x, y) = places[.node(n)]!
+        for n in 0 ..< plan.nodes {
+            let (x, y) = plan.places[.node(n)]!
             objects[.node(n)] = try make(\.toolboxNode, left: \.nodesLeft)
             try place(objects[.node(n)]!, room: room, x: x, y: y)
         }
@@ -428,8 +452,8 @@ nonisolated struct ReverseBurn {
         self[\.solderNode] = 0
         self[\.solderInputs] = 0
         self[\.unsoldering] = 0
-        for (a, b) in wires {
-            try solder(a, b, objects)
+        for (a, b) in plan.wires {
+            try solder(a, b, objects, plan)
         }
         self[\.grabState] = 0xFF
     }
@@ -577,13 +601,11 @@ nonisolated struct ReverseBurn {
 
     // MARK: the wires
 
-    /// The wires, each from its source to its destination, and the nodes
-    /// they take.  Every output list of a part, and every node list (a pin
-    /// of the chip or of a nested chip to others) is a source with its
-    /// destinations: one goes straight to it, more through a chain of nodes
-    /// (each node's top to one, its bottom to the next node, the last's to
-    /// the last), as does a pin to a pin.
-    private func wiring(_ program: ChipProgram, _ parts: [ChipProgram.Part]) throws -> ([(End, End)], Int) {
+    /// Each source with its destinations: every output list of a part, and
+    /// every node list (a pin of the chip or of a nested chip to others),
+    /// in the program's order.  An input takes one wire.  How they are
+    /// wired, through nodes where there are several, is the plan's (`plan`).
+    private func wiring(_ program: ChipProgram, _ parts: [ChipProgram.Part]) throws -> [Net] {
         var destination: [Int: End] = [:], source: [Int: End] = [:]
         for (i, b) in program.pinBytes.enumerated() {
             destination[b] = .pin(i)
@@ -602,7 +624,6 @@ nonisolated struct ReverseBurn {
                 for (k, b) in part.inputs.enumerated() { destination[b] = .gateInput(p, k) }
             }
         }
-        // Each source's destinations, in the program's order.
         var lists: [(End, [Int])] = []
         func add(_ from: End, _ to: [Int]) {
             if let i = lists.firstIndex(where: { $0.0 == from }) { lists[i].1 += to } else { lists.append((from, to)) }
@@ -623,7 +644,7 @@ nonisolated struct ReverseBurn {
             }
             p += 1
         }
-        var wires: [(End, End)] = [], nodes = 0, taken: Set<End> = []
+        var nets: [Net] = [], taken: Set<End> = []
         for (from, bytes) in lists {
             var to: [End] = []
             for b in bytes {
@@ -631,43 +652,28 @@ nonisolated struct ReverseBurn {
                 if !to.contains(end) { to.append(end) }
             }
             guard !to.isEmpty else { continue }
-            // An input takes one wire.
             guard taken.isDisjoint(with: to) else { throw Failure.unsupported }
             taken.formUnion(to)
-            if to.count == 1, !(from.item == nil && to[0].item == nil) {
-                wires.append((from, to[0]))
-                continue
-            }
-            var feed = from
-            for (i, end) in to.enumerated() {
-                if i == to.count - 1 && to.count > 1 {
-                    wires.append((.nodeBottom(nodes - 1), end))
-                    break
-                }
-                wires.append((feed, .nodeInput(nodes)))
-                wires.append((.nodeTop(nodes), end))
-                feed = .nodeBottom(nodes)
-                nodes += 1
-            }
+            nets.append((from, to))
         }
-        return (wires, nodes)
+        return nets
     }
 
     /// One wire: the pen pressed on `a`, then on `b`; it must have started
     /// at the first and been made at the second.
-    private func solder(_ a: End, _ b: End, _ objects: [Item: Int]) throws {
+    private func solder(_ a: End, _ b: End, _ objects: [Item: Int], _ plan: Plan) throws {
         let tables = Self.lab.wireTo.address ..< Self.lab.chipPinObjects.address + 8 * ChipSlot.count
         let before = Array(mem[tables])
-        try press(a, objects)
+        try press(a, objects, plan)
         guard self[\.solderPin] != 0 else { throw Failure.refused }
-        try press(b, objects)
+        try press(b, objects, plan)
         guard self[\.solderPin] == 0, Array(mem[tables]) != before else { throw Failure.refused }
     }
 
     /// The pen's tip put on `end` and the button pressed: SOLDER_WIRE, with
     /// TOUCH_ANY finding the end's object, no sound and no wire drawn.
-    private func press(_ end: End, _ objects: [Item: Int]) throws {
-        let (object, dx, dy) = touch(end, objects)
+    private func press(_ end: End, _ objects: [Item: Int], _ plan: Plan) throws {
+        let (object, dx, dy) = touch(end, objects, plan)
         self[\.objX, Self.tip] = self[\.objX, object] &+ UInt8(bitPattern: Int8(dx))
         self[\.objY, Self.tip] = self[\.objY, object] &+ UInt8(bitPattern: Int8(dy))
         self[\.grabState] = Self.newPress
@@ -694,14 +700,15 @@ nonisolated struct ReverseBurn {
     /// The object TOUCH_ANY finds for `end`, and where the tip goes from it:
     /// TIP_ON_PIN picks a gate's, a node's, a flip-flop's or a chip's pin
     /// by where the tip is.
-    private func touch(_ end: End, _ objects: [Item: Int]) -> (object: Int, dx: Int, dy: Int) {
+    private func touch(_ end: End, _ objects: [Item: Int], _ plan: Plan) -> (object: Int, dx: Int, dy: Int) {
         switch end {
         case .pin(let i):
             return (prototypePins[i], 0, 0)
         case .gateOutput(let p):
-            return (objects[.part(p)]!, 3, 14)           // the top, past y + 6
+            // Up: the top, past y + 6; upside down: the bottom, y and below.
+            return (objects[.part(p)]!, 3, plan.down.contains(p) ? 0 : 14)
         case .gateInput(let p, let k):
-            return (followers(of: objects[.part(p)]!)[k], 0, 0)
+            return (followers(of: objects[.part(p)]!)[plan.swapped.contains(p) ? 1 - k : k], 0, 0)
         case .flipFlopOutput(let p, let h), .flipFlopInput(let p, let h):
             let half = ([objects[.part(p)]!] + followers(of: objects[.part(p)]!))[h]
             if case .flipFlopOutput = end { return (half, 0, 12) }      // above y + 4
@@ -711,10 +718,9 @@ nonisolated struct ReverseBurn {
             return (objects[.part(p)]!, i < 4 ? 0 : 5, [10, 5, 1, -2][i % 4])
         case .nodeInput(let n):
             return (objects[.node(n)]!, 3, 3)            // y to y + 6
-        case .nodeTop(let n):
-            return (objects[.node(n)]!, 3, 10)           // past y + 6
-        case .nodeBottom(let n):
-            return (objects[.node(n)]!, 3, -1)           // below y
+        case .nodeOutput(let n, let k):
+            // The top past y + 6, the bottom below y.
+            return (objects[.node(n)]!, 3, (k == 1) != plan.flipped.contains(n) ? -1 : 10)
         }
     }
 
@@ -793,59 +799,157 @@ nonisolated struct ReverseBurn {
 
     // MARK: where they go
 
-    /// Each part's and node's place: in rows from the bottom up by how far
-    /// it is from the chip's inputs (the longest way there, a loop's wire
-    /// left out), so wires go up into the parts' inputs below them; a row's
-    /// parts by where those feeding them are.  Five rows, eight in a row
-    /// before they overlap.
-    private func layout(parts: Int, nodes: Int, wires: [(End, End)]) -> [Item: (Int, Int)] {
-        let items = (0 ..< parts).map(Item.part) + (0 ..< nodes).map(Item.node)
-        var feeders: [Item: [Item]] = [:]
-        for (a, b) in wires {
-            if let to = b.item, let from = a.item, from != to { feeders[to, default: []].append(from) }
+    /// Where the parts and nodes go and how they lie (`CircuitPlacer`, as
+    /// the chip view lays out a chip): the parts first, each source's wires
+    /// straight to its destinations; then each source with several gets a
+    /// tree of nodes, its destinations by height (the higher first), each
+    /// node's output 0 to the upper half, 1 to the lower (a pin to a pin:
+    /// a node of its own), and all are placed again, the parts from where
+    /// they were.  A gate lies up or upside down, its inputs either way
+    /// round (a NOT's one), a node either way up; flip-flops (outputs up)
+    /// and chips as they are.
+    private func plan(_ parts: [ChipProgram.Part], _ nets: [Net]) -> Plan {
+        let anchors = prototypePins.enumerated().map { i, o in
+            // The pin's wire end (left wall: its right side, right wall: its left), into the room.
+            let left = i < 4, x = Int(self[\.objX, o]) + (left ? 5 : 1), y = Int(self[\.objY, o]) + 7
+            return CircuitPlacer.Anchor(point: CGPoint(x: 2 * x, y: y), facing: CGVector(dx: left ? 1 : -1, dy: 0))
         }
-        var level: [Item: Int] = [:], visiting: Set<Item> = []
-        func depth(_ item: Item) -> Int {
-            if let l = level[item] { return l }
-            visiting.insert(item)
-            let l = (feeders[item] ?? []).filter { !visiting.contains($0) }.map { depth($0) + 1 }.max() ?? 0
-            visiting.remove(item)
-            level[item] = l
-            return l
-        }
-        let ordered = items.map { ($0, depth($0)) }.sorted { $0.1 < $1.1 }
-        let levels = Set(ordered.map(\.1)).count
-        let rowCount = min(Self.rows, max(levels, (items.count + Self.perRow - 1) / Self.perRow))
-        let capacity = max(1, (items.count + rowCount - 1) / rowCount)
-        // Rows filled in order, a new one at a new level while there are rows for the levels left.
-        var rows: [[Item]] = [[]]
-        var levelsLeft = levels
-        for (i, (item, l)) in ordered.enumerated() {
-            if i > 0, l != ordered[i - 1].1 {
-                levelsLeft -= 1
-                if !rows[rows.count - 1].isEmpty, rows.count + levelsLeft <= rowCount { rows.append([]) }
-            }
-            if rows[rows.count - 1].count >= capacity, rows.count < rowCount { rows.append([]) }
-            rows[rows.count - 1].append(item)
-        }
-        var places: [Item: (Int, Int)] = [:]
-        for (r, row) in rows.enumerated() {
-            let y = rows.count == 1 ? (Self.bottom + Self.top) / 2
-                : Self.bottom + r * (Self.top - Self.bottom) / (rows.count - 1)
-            // By the places of those feeding them, which rows below have;
-            // those fed by none of them first, in order.
-            func key(_ i: Int, _ item: Item) -> (Int, Double) {
-                let xs = (feeders[item] ?? []).compactMap { places[$0]?.0 }
-                return xs.isEmpty ? (0, Double(i)) : (1, Double(xs.reduce(0, +)) / Double(xs.count))
-            }
-            let sorted = row.enumerated().sorted { key($0.0, $0.1) < key($1.0, $1.1) }.map(\.1)
-            let width = Self.right - Self.left
-            for (i, item) in sorted.enumerated() {
-                places[item] = (Self.left + (2 * i + 1) * width / (2 * sorted.count) - 3, y)
+        let partItems = parts.map { Self.shapes(of: $0.kind) }
+        func placerEnd(_ e: End) -> CircuitPlacer.End {
+            switch e {
+            case .pin(let i): .anchor(i)
+            case .gateOutput(let p): .item(p, 0)
+            case .gateInput(let p, let k): .item(p, 1 + k)
+            case .flipFlopOutput(let p, let h): .item(p, h)
+            case .flipFlopInput(let p, let h): .item(p, 2 + h)
+            case .chipPin(let p, let i): .item(p, i)
+            case .nodeInput(let n): .item(parts.count + n, 0)
+            case .nodeOutput(let n, let k): .item(parts.count + n, 1 + k)
             }
         }
-        return places
+        func placer(_ items: [CircuitPlacer.Item], _ wires: [(End, End, Int)]) -> CircuitPlacer {
+            let units = items.count + items.count / 5
+            let (columns, rows) = Self.grids.first { $0.0 * $0.1 >= units } ?? Self.grids.last!
+            let grid = CircuitPlacer.Grid(origin: Self.area.origin,
+                                          cell: CGSize(width: Self.area.width / CGFloat(columns), height: Self.area.height / CGFloat(rows)),
+                                          columns: columns, rows: rows)
+            return CircuitPlacer(items: items, anchors: anchors,
+                                 wires: wires.map { CircuitPlacer.Wire(a: placerEnd($0.0), b: placerEnd($0.1), net: $0.2) },
+                                 grid: grid, costs: Self.costs)
+        }
+
+        // The parts alone.
+        var direct: [(End, End, Int)] = []
+        for (k, net) in nets.enumerated() {
+            for to in net.to where net.from.item != nil || to.item != nil { direct.append((net.from, to, k)) }
+        }
+        let first = placer(partItems, direct)
+        let placed = first.place()
+        func height(_ e: End) -> CGFloat {
+            let end = placerEnd(e)
+            switch end.owner {
+            case .anchor(let a): return anchors[a].point.y
+            case .item(let i):
+                return placed.centres[i].y + partItems[i].shapes[placed.shapes[i]].ports[end.port].offset.dy
+            }
+        }
+
+        // The node trees.
+        var plan = Plan(), wires: [(End, End, Int)] = []
+        func tree(_ feed: End, _ ends: ArraySlice<End>, _ net: Int) {
+            if ends.count == 1, feed.item != nil || ends.first!.item != nil {
+                wires.append((feed, ends.first!, net))
+                return
+            }
+            let n = plan.nodes
+            plan.nodes += 1
+            wires.append((feed, .nodeInput(n), net))
+            let half = ends.startIndex + (ends.count + 1) / 2
+            tree(.nodeOutput(n, 0), ends[..<half], net)
+            if half < ends.endIndex { tree(.nodeOutput(n, 1), ends[half...], net) }
+        }
+        for (k, net) in nets.enumerated() {
+            let sorted = net.to.enumerated().sorted { (-height($0.1), $0.0) < (-height($1.1), $1.0) }.map(\.1)
+            tree(net.from, sorted[...], k)
+        }
+
+        // All again.
+        let node = CircuitPlacer.Item(shapes: Self.nodeShapes)
+        let second = placer(partItems + Array(repeating: node, count: plan.nodes), wires)
+        let start = placed.centres.map { Optional($0) } + Array(repeating: nil, count: plan.nodes)
+        let final = second.place(start: start, startShapes: placed.shapes + Array(repeating: 0, count: plan.nodes))
+        plan.wires = wires.map { ($0.0, $0.1) }
+        for (i, c) in final.centres.enumerated() {
+            let shape = final.shapes[i]
+            if i < parts.count {
+                let kind = parts[i].kind
+                switch kind {
+                case .flipFlop: plan.places[.part(i)] = Self.object(c, dx: 12, dy: 8)
+                case .chip: plan.places[.part(i)] = Self.object(c, dx: 7, dy: 6)
+                default:
+                    // Shapes: up, up swapped, down, down swapped (a NOT: up, down).
+                    let down = kind == .not ? shape == 1 : shape >= 2
+                    if down { plan.down.insert(i) }
+                    if kind != .not, shape % 2 == 1 { plan.swapped.insert(i) }
+                    plan.places[.part(i)] = Self.object(c, dx: 7, dy: down ? 12 : 4)
+                }
+            } else {
+                let n = i - parts.count
+                if shape == 1 { plan.flipped.insert(n) }
+                plan.places[.node(n)] = Self.object(c, dx: 7, dy: 8)
+            }
+        }
+        return plan
     }
+
+    /// The room's wires' costs (screen units): stubs of 6, a wire turned
+    /// back past its pin as 36 of length, a crossing as 30.
+    private static let costs = CircuitPlacer.Costs(stub: 6, back: 36, crossing: 30)
+
+    /// Object x and y (its sprite's corner) of a part whose centre is `c`,
+    /// that corner `dx` screen units left of it and `dy` lines below.
+    private static func object(_ c: CGPoint, dx: CGFloat, dy: CGFloat) -> (x: Int, y: Int) {
+        (min(max(Int(((c.x - dx) / 2).rounded()), 0), 0xFF), min(max(Int((c.y - dy).rounded()), 0), 0xFF))
+    }
+
+    /// A part's shapes in the room (screen units from its centre, y up),
+    /// as the lab's sprites have them (the wire ends by sprite, $158A/$15CA):
+    /// a gate's body 7 × 16 with its input pins 6-8 lines below (upside
+    /// down: above), output 0, inputs 1 and 2; a flip-flop's two halves side
+    /// by side, outputs 0 and 1 on top, inputs 2 and 3 below; a chip's 8
+    /// pins in stored order, 1-4 down the left, 8-5 down the right.
+    private static func shapes(of kind: ChipProgram.Kind) -> CircuitPlacer.Item {
+        func port(_ x: CGFloat, _ y: CGFloat, _ dx: CGFloat, _ dy: CGFloat) -> CircuitPlacer.Port {
+            CircuitPlacer.Port(offset: CGVector(dx: x, dy: y), facing: CGVector(dx: dx, dy: dy))
+        }
+        let gate = CGSize(width: 22, height: 24)
+        switch kind {
+        case .flipFlop:
+            return .init(shapes: [.init(size: CGSize(width: 24, height: 16),
+                                        ports: [port(-8, 6, 0, 1), port(2, 6, 0, 1), port(-8, -7, 0, -1), port(2, -7, 0, -1)])])
+        case .chip:
+            let ys: [CGFloat] = [5, 0, -4, -8]
+            return .init(shapes: [.init(size: CGSize(width: 14, height: 16),
+                                        ports: (0 ..< 8).map { i in i < 4 ? port(-7, ys[i], -1, 0) : port(7, ys[i - 4], 1, 0) })])
+        case .not:
+            return .init(shapes: [.init(size: gate, ports: [port(-1, 10, 0, 1), port(-1, -11, 0, -1)]),
+                                  .init(size: gate, ports: [port(-1, -11, 0, -1), port(-1, 10, 0, 1)])])
+        default:
+            let up = [port(-1, 10, 0, 1), port(-5, -11, 0, -1), port(3, -9, 0, -1)]
+            let down = [port(-1, -11, 0, -1), port(3, 10, 0, 1), port(-5, 8, 0, 1)]
+            return .init(shapes: [up, [up[0], up[2], up[1]], down, [down[0], down[2], down[1]]].map { .init(size: gate, ports: $0) })
+        }
+    }
+
+    /// A node: input 0 in the middle (any way), outputs 1 and 2 on top and
+    /// below, or the other way round.
+    private static let nodeShapes: [CircuitPlacer.Shape] = {
+        let size = CGSize(width: 14, height: 16)
+        let input = CircuitPlacer.Port(offset: CGVector(dx: -1, dy: -1), facing: .zero)
+        let top = CircuitPlacer.Port(offset: CGVector(dx: -1, dy: 6), facing: CGVector(dx: 0, dy: 1))
+        let bottom = CircuitPlacer.Port(offset: CGVector(dx: -1, dy: -7), facing: CGVector(dx: 0, dy: -1))
+        return [.init(size: size, ports: [input, top, bottom]), .init(size: size, ports: [input, bottom, top])]
+    }()
 }
 
 // MARK: the prototype as a chip
