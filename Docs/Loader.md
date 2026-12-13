@@ -112,8 +112,11 @@ the same side of another version of its family (v1.0 and v1.1; v2.0 alone),
 and the game goes on in that version once the loader boots from it. Disks
 of the other family aren't offered: the loader can't read them. The program disk is write‑protected,
 as the originals are. Sectors are by track and the loader's sector number,
-which is a page's place in its track (`DiskImage.page`; RWTS's skew table
-$5CB8 and the .dsk's DOS order cancel out to it).
+which is a page's place in its track (`DiskSectors.page`: the physical
+sector `pageSectors[k]`, as RWTS's skew table $5CB8 has it). The disks are
+the kit's `DiskSectors`, so any image the kit reads works (.dsk/.do/.po,
+.nib, .woz); what the game writes on a storage disk is kept in the disk's
+own format (a .woz stays a .woz).
 
 Where the loader asks for a disk and waits for Return (“Insert Robot
 Odyssey STORAGE disk and press RETURN”), Return finds the disk asked for in

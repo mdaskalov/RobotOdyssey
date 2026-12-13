@@ -53,7 +53,7 @@ nonisolated struct WorldBuilder20 {
     }
 
     /// A machine with the drive and the loader's natives.
-    private func machine(memory: [UInt8], bank1: [UInt8], storage: DiskImage? = nil) -> Machine {
+    private func machine(memory: [UInt8], bank1: [UInt8], storage: DiskSectors? = nil) -> Machine {
         let m = Machine(memory: memory, bank1: bank1, variant: nil)
         Loader.install(on: m, drive: DiskDrive(program: disks, storage: storage, inserted: .sideA))
         return m
@@ -68,7 +68,7 @@ nonisolated struct WorldBuilder20 {
     /// the loader asks for the program disk.  A slot is a game where its directory entry is used
     /// (SLOTS_USED: a letter past the space) and its header's WORLD_INDEX
     /// is a level's (0-4) or the lab's (5).  Docs/DiskLayout.md, *Version 2.0*.
-    func savedGames(on storage: DiskImage) -> [World] {
+    func savedGames(on storage: DiskSectors) -> [World] {
         guard let loader = try? bootToLoader() else { return [] }
         let directory = storage.read(block: Loader20Symbols.gameDirectoryBlock, length: 512)
         var games: [World] = []
@@ -96,7 +96,7 @@ nonisolated struct WorldBuilder20 {
 
     /// Game `slot` restored by the loader, for the menu's Robotropolis (a
     /// level's game, `index` 0-4) or the lab (5).
-    private func restore(_ slot: Int, index: Int, from storage: DiskImage, loader: Machine) throws -> Machine {
+    private func restore(_ slot: Int, index: Int, from storage: DiskSectors, loader: Machine) throws -> Machine {
         let m = machine(memory: loader.apple.cpu.mem, bank1: loader.bank1, storage: storage)
         m.drive?.insert(.storage)
         let cpu = m.apple.cpu

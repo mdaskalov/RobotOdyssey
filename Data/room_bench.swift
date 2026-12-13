@@ -15,7 +15,7 @@ struct RoomBench {
         var disks = DiskSet(version: nil)
         for filename in args.prefix(2) {
             let url = URL(fileURLWithPath: filename)
-            let disk = try DiskImage(name: url.lastPathComponent, data: Data(contentsOf: url))
+            let disk = try DiskSectors(name: url.lastPathComponent, data: Data(contentsOf: url))
             if case .programSide(let side, let version) = disk.role {
                 disks.version = version
                 if side == .a { disks.sideA = disk } else { disks.sideB = disk }
@@ -55,7 +55,7 @@ struct RoomBench {
             tween += t2 - t1
             if let previous, previous.0 == frame.screen, previous.1 == frame.texts { continue }
             previous = (frame.screen, frame.texts)
-            _ = Screen.images(frame.screen, groups: [0 ... 1, 2 ... 2])
+            _ = Screen.images(frame.screen, groups: PageLayers.shown)
             if frame.hasNatives { _ = Screen.thumbnail(frame.screen) }
             images += 1
             render += now() - t2

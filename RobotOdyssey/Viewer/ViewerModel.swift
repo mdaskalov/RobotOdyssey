@@ -27,7 +27,7 @@ extension WorldKind {
 
 @Observable
 final class ViewerModel {
-    private(set) var disks: [DiskImage] = []
+    private(set) var disks: [DiskSectors] = []
     private(set) var groups: [WorldGroup] = []
     private(set) var messages: [String] = []
 
@@ -545,7 +545,7 @@ final class ViewerModel {
     @ObservationIgnored private var carried: (world: World.ID, tick: Int, objects: [GameObject])?
     /// Source of `liveFrame`: room, display mode, on screen or preview, the
     /// native layers; and the page and layers 3 and 4 shown.
-    @ObservationIgnored private var liveSource: (key: String, screen: HiresScreen, texts: [DrawnText])?
+    @ObservationIgnored private var liveSource: (key: String, screen: HiresScreen, texts: [DrawnText], wires: [DrawnWire])?
     /// The live frame's thumbnail, the page as the game drew it: of which page, in which mode.
     @ObservationIgnored private var pageThumbnail: (mode: Screen.Style, bytes: [UInt8], image: CGImage?)?
     /// Source of `liveContents`: room and the draw on screen, or the preview.
@@ -557,7 +557,7 @@ final class ViewerModel {
     /// one is made again only when its page changed.
     @ObservationIgnored private var carriedPages: [Int: [UInt8]] = [:]
 
-    static let diskTypes: [UTType] = [.folder, UTType(filenameExtension: "dsk") ?? .data, .data]
+    static let diskTypes: [UTType] = [.folder] + DiskImage.fileExtensions.compactMap { UTType(filenameExtension: $0) } + [.data]
 
     var selectedWorld: World? {
         groups.lazy.flatMap(\.worlds).first { $0.id == selectedWorldID }
@@ -601,7 +601,7 @@ final class ViewerModel {
     /// ignored; so are storage disks of a name already loaded (the app's copy
     /// of a disk the game wrote stands in for it).
     private func load(_ urls: [URL]) {
-        var found: [(disk: DiskImage, own: Bool)] = []
+        var found: [(disk: DiskSectors, own: Bool)] = []
         var problems: [String] = []
         let own = StorageDisks.folder?.standardizedFileURL
         for url in urls {
@@ -609,7 +609,7 @@ final class ViewerModel {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             for file in diskFiles(at: url) {
                 do {
-                    let disk = try DiskImage(name: file.lastPathComponent, data: Data(contentsOf: file))
+                    let disk = try DiskSectors(name: file.lastPathComponent, data: Data(contentsOf: file))
                     found.append((disk, file.deletingLastPathComponent().standardizedFileURL == own))
                 } catch {
                     problems.append(error.localizedDescription)
@@ -617,7 +617,7 @@ final class ViewerModel {
             }
         }
         var ignored: [String] = []
-        for (d, isOwn) in found where !disks.contains(where: { $0.md5 == d.md5 }) {
+        for (d, isOwn) in found where !disks.contains(where: { $0.data == d.data }) {
             let role = d.role
             if case .programSide = role, let first = disks.first(where: { $0.role == role }) {
                 ignored.append("\(d.name) (\(first.name) loaded first)")
@@ -650,7 +650,7 @@ final class ViewerModel {
     private func diskFiles(at url: URL) -> [URL] {
         guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return [url] }
         let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
-        return items.filter { ["dsk", "do"].contains($0.pathExtension.lowercased()) }
+        return items.filter { DiskImage.fileExtensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
@@ -659,8 +659,8 @@ final class ViewerModel {
     private func rebuild(extraMessages: [String]) {
         var notes = extraMessages
         var sets: [String: DiskSet] = [:]
-        var storage: [DiskImage] = []
-        var storage20: [DiskImage] = []
+        var storage: [DiskSectors] = []
+        var storage20: [DiskSectors] = []
         for d in disks {
             switch d.role {
             case .programSide(let side, let version):
@@ -729,14 +729,14 @@ final class ViewerModel {
         return of.first { $0.sideA != nil && $0.sideB != nil } ?? of.first { $0.sideA != nil }
     }
 
-    private func savedGames(on disk: DiskImage, _ set: DiskSet) -> WorldGroup {
+    private func savedGames(on disk: DiskSectors, _ set: DiskSet) -> WorldGroup {
         WorldGroup(id: "save:\(disk.name)", title: "Saved games – \(disk.name)",
                    worlds: WorldBuilder(disks: set).savedGames(on: disk), disks: set)
     }
 
     /// The storage disk the drive gets: save.dsk if loaded, else the first
     /// one loaded; nil: the drive makes save.dsk once the game asks for it.
-    private func storageDisk(for version: Version?) -> DiskImage? {
+    private func storageDisk(for version: Version?) -> DiskSectors? {
         let storage = disks.filter { $0.role == (version == .v2_0 ? .storage20 : .storage) }
         return storage.first { $0.name.lowercased() == DiskDrive.storageName(for: version) } ?? storage.first
     }
@@ -1030,7 +1030,7 @@ final class ViewerModel {
         for disk in drive.takeWritten() { keepStorage(disk, drive.program) }
     }
 
-    private func keepStorage(_ disk: DiskImage, _ program: DiskSet) {
+    private func keepStorage(_ disk: DiskSectors, _ program: DiskSet) {
         do {
             try StorageDisks.keep(disk)
             ownCopies.insert(disk.name)
@@ -1370,7 +1370,7 @@ final class ViewerModel {
             let frame = loop.shownFrame()
             let key = "loader#\(mode.rawValue)"
             guard !isLiveSource(key, frame) else { return }
-            liveSource = (key, frame.screen, frame.texts)
+            liveSource = (key, frame.screen, frame.texts, frame.wires)
             if let (image, natives) = images(frame) { loaderFrame = (image, natives) }
             return
         }
@@ -1404,7 +1404,7 @@ final class ViewerModel {
                 return
             }
         }
-        liveSource = (key, frame.screen, frame.texts)
+        liveSource = (key, frame.screen, frame.texts, frame.wires)
         // The page as the image, the texts and the sprites' layer over it; the
         // thumbnail the page in memory (the Apple's text pixels, `PageLayers`).
         if let (image, natives) = images(frame) {
@@ -1415,12 +1415,12 @@ final class ViewerModel {
     /// `frame` under `key` is what `liveSource` says is shown.
     private func isLiveSource(_ key: String, _ frame: PageFrame) -> Bool {
         guard let source = liveSource else { return false }
-        return source.key == key && source.texts == frame.texts && source.screen == frame.screen
+        return source.key == key && source.texts == frame.texts && source.wires == frame.wires && source.screen == frame.screen
     }
 
     /// `frame` as the canvas shows it (`PageLayers.shown`): the page with
-    /// the layers under the texts as the image, and over it the texts and
-    /// the sprites' layer.
+    /// the layers under the texts as the image, and over it the texts, the
+    /// wires and the sprites' layer.
     /// The layers in `hiddenLayers` left out.
     private func images(_ frame: PageFrame) -> (CGImage, NativeDrawing)? {
         let hiddenLayers = layersHidden
@@ -1428,7 +1428,8 @@ final class ViewerModel {
         let images = Screen.images(screen, groups: PageLayers.shown, style: mode)
         guard let page = images[0]?.image else { return nil }
         let texts = hiddenLayers.contains(PageLayers.textLayer) ? [] : frame.texts
-        return (page, NativeDrawing(texts: texts, page: images[1]))
+        let wires = hiddenLayers.contains(PageLayers.wires) ? [] : frame.wires
+        return (page, NativeDrawing(texts: texts, wires: wires, page: images[1]))
     }
 
     /// The thumbnail of `screen`, made again only when it changed.
@@ -1546,10 +1547,12 @@ enum StorageDisks {
     }
     #endif
 
-    static func keep(_ disk: DiskImage) throws {
+    /// `disk` in its file's format (a .woz stays a .woz), under its name.
+    static func keep(_ disk: DiskSectors) throws {
         guard let folder else { throw CocoaError(.fileNoSuchFile) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data(disk.data).write(to: folder.appending(path: disk.name), options: .atomic)
+        var disk = disk
+        try Data(disk.fileData()).write(to: folder.appending(path: disk.name), options: .atomic)
     }
 }
 

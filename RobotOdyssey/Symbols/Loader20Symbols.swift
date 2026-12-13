@@ -281,17 +281,17 @@ nonisolated final class Loader20Symbols: SharedSymbolMap {
 
     /// The side of a v2.0 disk by its boot sector: 0-2 a program side,
     /// `storageSide` a storage disk; nil: not a v2.0 disk.
-    static func side(of disk: DiskImage) -> UInt8? {
+    static func side(of disk: DiskSectors) -> UInt8? {
         let boot = Array(disk.bootSector(0))
         guard boot[0] == 0x01, boot[1] == 0x2C, boot[3] == boot[2] ^ 0xA5 else { return nil }
         if boot[2] == storageSide { return storageSide }
-        return DiskImage.md5(boot[4...]) == bootSectorMD5 && boot[2] < 3 ? boot[2] : nil
+        return DiskSectors.md5(boot[4...]) == bootSectorMD5 && boot[2] < 3 ? boot[2] : nil
     }
 
     /// v2.0 when side A's loader has v2.0's file table.
-    static func isV20SideA(_ disk: DiskImage) -> Bool {
+    static func isV20SideA(_ disk: DiskSectors) -> Bool {
         let bytes = disk.read(block: loader.block, length: loader.length)
         let start = address(\.fileTable) - loader.address
-        return DiskImage.md5(bytes[start ..< fileTableEnd - loader.address]) == fileTableMD5
+        return DiskSectors.md5(bytes[start ..< fileTableEnd - loader.address]) == fileTableMD5
     }
 }

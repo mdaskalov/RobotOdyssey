@@ -414,10 +414,10 @@ nonisolated final class LoaderSymbols: SharedSymbolMap {
     ]
 
     /// The version of a program disk side, by its loader's file table; nil if unknown.
-    static func version(of disk: DiskImage) -> Version? {
+    static func version(of disk: DiskSectors) -> Version? {
         let track = disk.read(page: track1.page, length: track1.length)
         let start = address(\.fileTable) - track1.address
-        let md5 = DiskImage.md5(track[start ..< fileTableEnd - track1.address])
+        let md5 = DiskSectors.md5(track[start ..< fileTableEnd - track1.address])
         return fileTableMD5.first { $0.value == md5 }?.key
     }
 }

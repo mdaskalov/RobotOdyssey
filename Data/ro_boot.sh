@@ -16,9 +16,4 @@ OUT="${TMPDIR:-/tmp}/ro_boot"
 swiftc -O -wmo -parse-as-library $PACKAGES -o "$OUT" ro_boot.swift
 DISK="$1"; shift
 mkdir -p "$1"
-SECTORS="${TMPDIR:-/tmp}/ro_boot_sectors.dsk"
-case "$DISK" in
-    *.woz|*.WOZ) python3 ro_woz.py "$DISK" "$SECTORS" >/dev/null ;;
-    *) cp "$DISK" "$SECTORS" ;;
-esac
-"$OUT" "$DISK" "$SECTORS" "$@"
+"$OUT" "$DISK" "$@"

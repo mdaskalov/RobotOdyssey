@@ -341,7 +341,7 @@ struct ReverseBurnCheck {
         }
         var set = DiskSet(version: nil)
         for p in args {
-            let d = try DiskImage(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
+            let d = try DiskSectors(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
             if case .programSide(let side, let version) = d.role {
                 set.version = version
                 switch side {

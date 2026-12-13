@@ -8,5 +8,5 @@ OUT="${TMPDIR:-/tmp}/reverse_burn_check"
 . ./packages.sh
 swiftc -O -wmo -parse-as-library $PACKAGES -o "$OUT" reverse_burn_check.swift \
     $APP/Engine/*.swift $APP/Natives/*.swift $APP/Symbols/*.swift \
-    $APP/Model/DiskImage.swift $APP/Model/GameCatalog.swift $APP/Model/World.swift $APP/Model/Robot.swift $APP/Model/WorldBuilder.swift $APP/Model/WorldBuilder20.swift $APP/Model/Chip.swift
+    $APP/Model/DiskPages.swift $APP/Model/GameCatalog.swift $APP/Model/World.swift $APP/Model/Robot.swift $APP/Model/WorldBuilder.swift $APP/Model/WorldBuilder20.swift $APP/Model/Chip.swift
 "$OUT" "$@"

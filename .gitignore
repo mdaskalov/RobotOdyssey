@@ -5,6 +5,10 @@ xcuserdata/
 
 # Disk images bundled with the app (not distributable)
 RobotOdyssey/Resources/*.dsk
+RobotOdyssey/Resources/*.do
+RobotOdyssey/Resources/*.po
+RobotOdyssey/Resources/*.nib
+RobotOdyssey/Resources/*.woz
 
 # Raw data extracted from the game disks (written by ro_extract.py / ro_title.py)
 Data/Extracted/**/*.bin

@@ -12,20 +12,18 @@ import MOS6502
 
 @main
 struct Boot {
-    /// Physical sector → sector of a DOS-order .dsk.
-    static let dosOrder = [0x0, 0x7, 0xE, 0x6, 0xD, 0x5, 0xC, 0x4, 0xB, 0x3, 0xA, 0x2, 0x9, 0x1, 0x8, 0xF]
-
     static func main() throws {
         var args = Array(CommandLine.arguments.dropFirst())
-        guard args.count >= 4 else { fail("usage: ro_boot DISK SECTORS.dsk OUTDIR SECONDS [EVENT...]") }
-        let disk = args.removeFirst(), sectors = args.removeFirst(), out = args.removeFirst()
+        guard args.count >= 3 else { fail("usage: ro_boot DISK OUTDIR SECONDS [EVENT...]") }
+        let disk = args.removeFirst(), out = args.removeFirst()
         let seconds = Double(args.removeFirst()) ?? 10
-        let dsk = [UInt8](try Data(contentsOf: URL(fileURLWithPath: sectors)))
+        let image = try DiskImage(name: (disk as NSString).lastPathComponent,
+                                  data: [UInt8](try Data(contentsOf: URL(fileURLWithPath: disk))))
+        let sectors = DiskSectors(image)
         let m = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
-        m.disk.insert(try DiskImage(name: (disk as NSString).lastPathComponent,
-                                    data: [UInt8](try Data(contentsOf: URL(fileURLWithPath: disk)))), drive: 0)
+        m.disk.insert(image, drive: 0)
         let cpu = m.cpu
-        func sector(_ p: Int) -> ArraySlice<UInt8> { dsk[dosOrder[p & 15] * 256 ..< dosOrder[p & 15] * 256 + 256] }
+        func sector(_ p: Int) -> ArraySlice<UInt8> { sectors.sector(track: 0, physical: p & 15) }
         // $C600: the boot ROM reads track 0's physical sector 0 to $0800 and
         // jumps to $0801 with X = slot × 16 ($3D the next sector, $26/$27 the
         // next page).  (Its seek to track 0: the head starts there.)

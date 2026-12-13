@@ -1,3 +1,4 @@
+import Apple2Kit
 import Foundation
 
 /// A run of disk pages loaded to a memory address (from the track 1 loader
@@ -194,7 +195,7 @@ nonisolated enum DiskRole: Equatable {
     case unknown
 }
 
-nonisolated extension DiskImage {
+nonisolated extension DiskSectors {
     /// A world loaded at $6000 has its text pointer table at +$1B80/+$1C00 starting with $7C80.
     func hasWorld(atPage page: Int) -> Bool {
         let p = read(page: page + 0x1B, length: 0x200)

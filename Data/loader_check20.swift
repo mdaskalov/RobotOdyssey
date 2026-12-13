@@ -63,7 +63,7 @@ final class Session {
     let loop: GameLoop
     let drive: DiskDrive
 
-    init(_ world: World, disks: DiskSet, storage: DiskImage? = nil) throws {
+    init(_ world: World, disks: DiskSet, storage: DiskSectors? = nil) throws {
         guard let phase = DrawPhase(in: world.mem, symbols: world.symbols) else { throw GameScreen.Failure.noMainLoop }
         machine = Machine(memory: world.mem, bank1: world.bank1, variant: world.codeCheck?.variant)
         machine.stirRandom()
@@ -141,7 +141,7 @@ struct LoaderCheck20 {
         }
         var set = DiskSet(version: nil)
         for p in args {
-            let d = try DiskImage(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
+            let d = try DiskSectors(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
             if case .programSide(let side, let version) = d.role {
                 set.version = version
                 switch side {
@@ -167,7 +167,7 @@ struct LoaderCheck20 {
         scenario("next") { try checkNextLevels(worlds, set) }
         scenario("menu") { try checkMenu(worlds, set) }
         scenario("texts") { try checkTexts(worlds, set) }
-        var storage: DiskImage?
+        var storage: DiskSectors?
         scenario("save") { storage = try checkSave(worlds, set) }
         if let storage {
             scenario("restore") { try checkRestore(worlds, set, storage) }
@@ -243,7 +243,7 @@ struct LoaderCheck20 {
     /// Level 1, Esc S: saved on a new storage disk (RETURN), slot A, a name;
     /// back in Level 1 (RETURN for side A).  The slot read back
     /// (`savedGames`) must hold the world as it was at the exit.
-    static func checkSave(_ worlds: [World], _ set: DiskSet) throws -> DiskImage? {
+    static func checkSave(_ worlds: [World], _ set: DiskSet) throws -> DiskSectors? {
         guard let level1 = worlds.first(where: { $0.id == "level1" }) else { fail("no Level 1"); return nil }
         print("save: \(level1.name), Esc S")
         let session = try Session(level1, disks: set)
@@ -291,7 +291,7 @@ struct LoaderCheck20 {
     /// storage disk (RETURN), letter A, the program disk (RETURN); compared
     /// after its first tick with WorldBuilder20's saved game after its
     /// first, started with the random generator where the restore found it.
-    static func checkRestore(_ worlds: [World], _ set: DiskSet, _ storage: DiskImage) throws {
+    static func checkRestore(_ worlds: [World], _ set: DiskSet, _ storage: DiskSectors) throws {
         guard let level1 = worlds.first(where: { $0.id == "level1" }) else { return fail("no Level 1") }
         print("restore: the menu, Robotropolis, O, A")
         let session = try Session(level1, disks: set, storage: storage)
@@ -346,7 +346,7 @@ struct LoaderCheck20 {
     /// Level 1, Esc S, C (a new storage disk in place of the one with a
     /// game), RETURN at the warning, A, a name: the disk holds just the new
     /// game, the rest of it a blank storage disk's.
-    static func checkNewStorage(_ worlds: [World], _ set: DiskSet, _ storage: DiskImage) throws {
+    static func checkNewStorage(_ worlds: [World], _ set: DiskSet, _ storage: DiskSectors) throws {
         guard let level1 = worlds.first(where: { $0.id == "level1" }) else { return fail("no Level 1") }
         print("new: \(level1.name), Esc S, C")
         let session = try Session(level1, disks: set, storage: storage)
@@ -367,9 +367,9 @@ struct LoaderCheck20 {
         // The disk outside the directory and slot A is a blank storage disk's.
         let blank = DiskDrive.blankStorage20(from: set.sideA!)
         let slot = Loader20Symbols.gameSlot(0)
-        let blocks = (0 ..< DiskImage.blocks).filter { n in
+        let blocks = (0 ..< DiskSectors.blocks).filter { n in
             n != Loader20Symbols.gameDirectoryBlock && !(slot.bank1 ... slot.header).contains(n)
-                && DiskImage.offsets(block: n).contains { o in blank[o ..< o + 256] != disk.data[o ..< o + 256] }
+                && DiskSectors.offsets(block: n).contains { o in blank[o ..< o + 256] != disk.data[o ..< o + 256] }
         }
         if !blocks.isEmpty { fail("blocks \(blocks) differ from a blank storage disk's") }
     }

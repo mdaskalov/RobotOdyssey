@@ -80,7 +80,7 @@ final class Session {
     let drive: DiskDrive
     let phase: DrawPhase
 
-    init(_ world: World, disks: DiskSet, storage: DiskImage?) throws {
+    init(_ world: World, disks: DiskSet, storage: DiskSectors?) throws {
         guard let phase = DrawPhase(in: world.mem, symbols: world.symbols) else { throw GameScreen.Failure.noMainLoop }
         self.phase = phase
         machine = Machine(memory: world.mem, bank1: world.bank1, variant: world.codeCheck?.variant)
@@ -157,7 +157,7 @@ struct LoaderCheck {
         }
         var set = DiskSet(version: nil)
         for p in args {
-            let d = try DiskImage(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
+            let d = try DiskSectors(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
             if case .programSide(let side, let version) = d.role {
                 set.version = version
                 if side == .a { set.sideA = d } else { set.sideB = d }
@@ -224,7 +224,7 @@ struct LoaderCheck {
     }
 
     /// Level 1 saved on a new storage disk, slot A.
-    static func checkSave(_ level1: World, _ set: DiskSet) throws -> DiskImage? {
+    static func checkSave(_ level1: World, _ set: DiskSet) throws -> DiskSectors? {
         print("save: \(level1.name), Esc S")
         let session = try Session(level1, disks: set, storage: nil)
         try session.run(2)
@@ -293,7 +293,7 @@ struct LoaderCheck {
     /// disk (RETURN), letter A, the program disk (RETURN); compared after its
     /// first tick with WorldBuilder's saved game after its first, started with
     /// the random generator where the restore found it.
-    static func checkRestore(_ level1: World, _ set: DiskSet, _ storage: DiskImage) throws {
+    static func checkRestore(_ level1: World, _ set: DiskSet, _ storage: DiskSectors) throws {
         print("restore: the menu, Robotropolis, O, A")
         let session = try Session(level1, disks: set, storage: storage)
         var random: (UInt8, UInt8) = (0, 0)
@@ -343,7 +343,7 @@ struct LoaderCheck {
         if ranges.contains(where: { r in !loaders.contains { r.contains($0) } }) { fail("the restored game differs") }
     }
 
-    static func checkNewStorage(_ level1: World, _ set: DiskSet, _ storage: DiskImage) throws {
+    static func checkNewStorage(_ level1: World, _ set: DiskSet, _ storage: DiskSectors) throws {
         print("new: \(level1.name), Esc S, C")
         let session = try Session(level1, disks: set, storage: storage)
         try session.run(2)
@@ -366,10 +366,10 @@ struct LoaderCheck {
         if games.map(\.name) != ["NEW DISK (Level 1)"] { fail("expected just the new game") }
         // The disk outside the slot is a blank storage disk's.
         var blank = DiskDrive.blankStorage(from: set.sideA!)
-        let directory = DiskImage.offset(page: 32)
+        let directory = DiskSectors.offset(page: 32)
         blank.replaceSubrange(directory ..< directory + 256, with: disk.data[directory ..< directory + 256])
         let pages = (0 ..< 560).filter { p in
-            let o = DiskImage.offset(page: p)
+            let o = DiskSectors.offset(page: p)
             return !(118 ..< 118 + 107).contains(p) && blank[o ..< o + 256] != disk.data[o ..< o + 256]
         }
         if !pages.isEmpty { fail("pages \(pages) differ from a blank storage disk's") }

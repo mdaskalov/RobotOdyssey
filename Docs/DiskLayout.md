@@ -44,7 +44,7 @@ sector: 0 6 5 4 3 2 1 F E D C B A 9 8 7
 ```
 
 All addresses on disk below are **pages** = `track*16 + k` in this order
-(`Data/ro_disk.py`, `DiskImage.page(_:)` in Swift). Files are runs of
+(`Data/ro_disk.py`, `DiskSectors.page(_:)` in Swift). Files are runs of
 consecutive pages; a file may start anywhere in a track.
 
 ## Loader file table (track 1, v1.1)
@@ -335,7 +335,8 @@ Level 2, 1 of Level 4 and 1 of the Lab Tutorial.
 
 Three sides (A Robotropolis; B Robotropolis Preview, Chip Design, the
 Innovation Lab; C the training worlds). The original disks are the woz-a-day
-`.woz` images; every sector of them decodes (`Data/ro_woz.py`), and the 2002
+`.woz` images; every sector of them decodes (`Data/ro_woz.py`, and the
+kit's `DiskSectors` byte for byte the same; the app opens the `.woz` itself), and the 2002
 Ro1v20a/b/c.dsk dumps differ from them only in the crack's 4/1/1 bytes.
 Found by booting side A headless on Apple2Kit's Disk II (`Data/ro_boot.sh`)
 and reading the loader (`Data/ro_files20.py`).

@@ -6,7 +6,7 @@ import Foundation
 /// games and chips – every disk open in the app is on its shelf, and where
 /// the loader waits for a disk it takes the one asked for (`insert`).  The loader reads and writes it through RWTS (`Loader.rwts`),
 /// sector by sector by track and the loader's sector number, which is a
-/// page's place in its track (`DiskImage.page`), and tells the disks apart
+/// page's place in its track (`DiskSectors.page`), and tells the disks apart
 /// by the side number in their boot sector (READ_SIDE_ID).  The program disk
 /// is write-protected, as the originals are; what the game writes on the
 /// storage disks stays on the shelf for the app to keep (`takeWritten`).
@@ -66,8 +66,9 @@ nonisolated final class DiskDrive {
         let disk: Disk
         /// A program side's version (nil: not recognized, or a storage disk).
         let version: Version?
-        let name: String
-        var bytes: [UInt8]
+        /// The disk (any image the kit reads), with what the game wrote on it.
+        var sectors: DiskSectors
+        var name: String { sectors.name }
         /// v2.0's format (its loader reads blocks; v1.x's tracks).
         let isV20: Bool
         /// Changed since the last `takeWritten`.
@@ -95,13 +96,13 @@ nonisolated final class DiskDrive {
     /// `inserted` if there, else a program side that is.  `others`: the
     /// other disks open (other versions' sides, storage disks), on the shelf
     /// for the loader's prompts and the app's Drive menu.
-    init(program: DiskSet, storage: DiskImage?, others: [DiskImage] = [], inserted: Disk) {
+    init(program: DiskSet, storage: DiskSectors?, others: [DiskSectors] = [], inserted: Disk) {
         self.program = program
         let v20 = program.version == .v2_0
         var seen = Set<String>()
-        func add(_ d: DiskImage, _ disk: Disk, _ version: Version?, _ isV20: Bool) {
+        func add(_ d: DiskSectors, _ disk: Disk, _ version: Version?, _ isV20: Bool) {
             guard seen.insert(d.md5).inserted else { return }
-            shelf.append(Item(disk: disk, version: version, name: d.name, bytes: d.data, isV20: isV20))
+            shelf.append(Item(disk: disk, version: version, sectors: d, isV20: isV20))
         }
         for side in program.sides {
             if let d = program.disk(side) { add(d, Disk(side), program.version, v20) }
@@ -136,9 +137,10 @@ nonisolated final class DiskDrive {
             if let i = ofFamily.first(where: { shelf[$0].name.lowercased() == DiskDrive.storageName(for: program.version) }) ?? ofFamily.first {
                 return insert(at: i)
             }
-            guard let blank = isV20 ? program.sideA.map(DiskDrive.blankStorage20) : (program.sideA ?? program.sideB).map(DiskDrive.blankStorage)
+            guard let blank = isV20 ? program.sideA.map(DiskDrive.blankStorage20) : (program.sideA ?? program.sideB).map(DiskDrive.blankStorage),
+                  let sectors = try? DiskSectors(name: DiskDrive.storageName(for: program.version), data: blank)
             else { return false }
-            shelf.append(Item(disk: .storage, version: nil, name: DiskDrive.storageName(for: program.version), bytes: blank, isV20: isV20))
+            shelf.append(Item(disk: .storage, version: nil, sectors: sectors, isV20: isV20))
             return insert(at: shelf.count - 1)
         }
         let sides = shelf.indices.filter { shelf[$0].disk == disk && shelf[$0].isV20 == isV20 }
@@ -159,11 +161,11 @@ nonisolated final class DiskDrive {
         } else if item.version != program.version, item.version != nil {
             var set = DiskSet(version: item.version)
             for d in shelf where d.disk != .storage && d.version == item.version {
-                guard let side = d.disk.side, set.disk(side) == nil, let image = try? DiskImage(name: d.name, bytes: d.bytes) else { continue }
+                guard let side = d.disk.side, set.disk(side) == nil else { continue }
                 switch side {
-                case .a: set.sideA = image
-                case .b: set.sideB = image
-                case .c: set.sideC = image
+                case .a: set.sideA = d.sectors
+                case .b: set.sideB = d.sectors
+                case .c: set.sideC = d.sectors
                 }
             }
             program = set
@@ -177,32 +179,29 @@ nonisolated final class DiskDrive {
         shelf.indices.filter { shelf[$0].isV20 == isV20 }.map { ($0, shelf[$0]) }
     }
 
-    /// The whole of the disk in the drive, in DOS order (as a .dsk).
-    private var image: [UInt8]? {
-        insertedIndex.map { shelf[$0].bytes }
+    /// The disk in the drive.
+    private var image: DiskSectors? {
+        insertedIndex.map { shelf[$0].sectors }
     }
 
     /// Track 0 of the disk in the drive, its 16 sectors in DOS order, as boot
     /// stage 1 reads them.
     var trackZero: [UInt8]? {
-        image.map { Array($0[0 ..< 16 * 256]) }
+        image.map { Array($0.data[0 ..< 16 * 256]) }
     }
 
     // MARK: RWTS
 
     /// A sector of the disk in the drive; nil: no disk.
     func read(track: Int, sector: Int) -> [UInt8]? {
-        guard let image else { return nil }
-        let offset = DiskImage.offset(page: track * 16 + sector)
-        return Array(image[offset ..< offset + 256])
+        image.map { Array($0.page(track * 16 + sector)) }
     }
 
     /// Writes a sector; RWTS's return code (0: written).
     func write(track: Int, sector: Int, bytes: [UInt8]) -> UInt8 {
         guard let i = insertedIndex else { return DiskDrive.driveError }
-        guard shelf[i].disk == .storage else { return DiskDrive.writeProtected }
-        let offset = DiskImage.offset(page: track * 16 + sector)
-        shelf[i].bytes.replaceSubrange(offset ..< offset + 256, with: bytes)
+        guard shelf[i].disk == .storage, !shelf[i].sectors.isWriteProtected else { return DiskDrive.writeProtected }
+        guard shelf[i].sectors.write(bytes, page: track * 16 + sector) else { return DiskDrive.driveError }
         shelf[i].written = true
         return 0
     }
@@ -212,8 +211,13 @@ nonisolated final class DiskDrive {
     /// the app's blank disk is its storage disk).
     func format() -> UInt8 {
         if inserted != .storage, !insert(.storage) { return DiskDrive.driveError }
-        guard let i = insertedIndex else { return DiskDrive.driveError }
-        shelf[i].bytes = [UInt8](repeating: 0, count: DiskImage.size)
+        guard let i = insertedIndex, !shelf[i].sectors.isWriteProtected else { return DiskDrive.driveError }
+        let zeros = [UInt8](repeating: 0, count: DiskSectors.sectorSize)
+        for track in 0 ..< DiskSectors.tracks {
+            for physical in 0 ..< DiskSectors.sectorsPerTrack where shelf[i].sectors.sector(track: track, physical: physical) != zeros[...] {
+                shelf[i].sectors.write(zeros, track: track, physical: physical)
+            }
+        }
         shelf[i].written = true
         return 0
     }
@@ -222,29 +226,27 @@ nonisolated final class DiskDrive {
 
     /// Block `n` (512 bytes) of the disk in the drive; nil: no disk, or no such block.
     func read(block n: Int) -> [UInt8]? {
-        guard let image, n < DiskImage.blocks else { return nil }
-        return DiskImage.offsets(block: n).flatMap { image[$0 ..< $0 + 256] }
+        guard let image, n < DiskSectors.blocks else { return nil }
+        return image.block(n)
     }
 
     /// Writes block `n`; the ProDOS driver's error (0: written, $27 I/O
     /// error, $2B write-protected, $2F no disk).
     func write(block n: Int, bytes: [UInt8]) -> UInt8 {
         guard let i = insertedIndex else { return 0x2F }
-        guard shelf[i].disk == .storage else { return 0x2B }
-        guard n < DiskImage.blocks, bytes.count == 512 else { return 0x27 }
-        for (k, offset) in DiskImage.offsets(block: n).enumerated() {
-            shelf[i].bytes.replaceSubrange(offset ..< offset + 256, with: bytes[k * 256 ..< k * 256 + 256])
-        }
+        guard shelf[i].disk == .storage, !shelf[i].sectors.isWriteProtected else { return 0x2B }
+        guard n < DiskSectors.blocks, bytes.count == 512 else { return 0x27 }
+        let written = shelf[i].sectors.write(block: n, bytes)
         shelf[i].written = true
-        return 0
+        return written ? 0 : 0x27
     }
 
     /// The storage disks the game wrote on since the last call.
-    func takeWritten() -> [DiskImage] {
+    func takeWritten() -> [DiskSectors] {
         shelf.indices.compactMap { i in
             guard shelf[i].written else { return nil }
             shelf[i].written = false
-            return try? DiskImage(name: shelf[i].name, bytes: shelf[i].bytes)
+            return shelf[i].sectors
         }
     }
 
@@ -252,11 +254,11 @@ nonisolated final class DiskDrive {
     /// all zero, with its boot sector, STORAGE_BOOT (the program disk's track
     /// 0 sector 6, with side number 2), and empty game and chip directories
     /// (pages 32 and 33 of spaces).
-    static func blankStorage(from program: DiskImage) -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: DiskImage.size)
-        bytes.replaceSubrange(0 ..< 256, with: program.data[6 * 256 ..< 7 * 256])
+    static func blankStorage(from program: DiskSectors) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: DiskSectors.size)
+        bytes.replaceSubrange(0 ..< 256, with: program.data[6 * 256 ..< 7 * 256])     // DOS order: sector 6
         for page in [32, 33] {
-            let offset = DiskImage.offset(page: page)
+            let offset = DiskSectors.offset(page: page)
             bytes.replaceSubrange(offset ..< offset + 256, with: repeatElement(0xA0, count: 256))
         }
         return bytes
@@ -265,14 +267,14 @@ nonisolated final class DiskDrive {
     /// A v2.0 storage disk as its loader makes one (NEW_STORAGE_DISK
     /// $4EAF): formatted, all zero, and blocks 0-2 ($5A00-$5FFF): spaces
     /// with STORAGE_BOOT ($4F1C-$4FCA, side $11) at the start.
-    static func blankStorage20(from sideA: DiskImage) -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: DiskImage.size)
+    static func blankStorage20(from sideA: DiskSectors) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: DiskSectors.size)
         var blocks = [UInt8](repeating: 0xA0, count: 0x600)
         let loader = sideA.read(block: Loader20Symbols.loader.block, length: Loader20Symbols.loader.length)
         let boot = Loader20Symbols.address(\.storageBoot) - Loader20Symbols.loader.address
         blocks.replaceSubrange(0 ..< 0xAF, with: loader[boot ..< boot + 0xAF])
         for n in 0 ..< 3 {
-            for (k, offset) in DiskImage.offsets(block: n).enumerated() {
+            for (k, offset) in DiskSectors.offsets(block: n).enumerated() {
                 bytes.replaceSubrange(offset ..< offset + 256, with: blocks[n * 512 + k * 256 ..< n * 512 + k * 256 + 256])
             }
         }

@@ -6,11 +6,11 @@ import MOS6502
 nonisolated struct DiskSet {
     /// nil: a version the loader's file table doesn't tell (`LoaderSymbols`).
     var version: Version?
-    var sideA: DiskImage?
-    var sideB: DiskImage?
-    var sideC: DiskImage?
+    var sideA: DiskSectors?
+    var sideB: DiskSectors?
+    var sideC: DiskSectors?
 
-    func disk(_ side: DiskSide) -> DiskImage? {
+    func disk(_ side: DiskSide) -> DiskSectors? {
         switch side {
         case .a: sideA
         case .b: sideB
@@ -224,7 +224,7 @@ nonisolated struct WorldBuilder {
     /// with $0B00-$1FFF), puts back the header's values and loads the world's
     /// code at $0803 (RESTORE_LOAD_CODE).  v2.0's storage disks have their
     /// own format: `WorldBuilder20.savedGames`.
-    func savedGames(on storage: DiskImage) -> [World] {
+    func savedGames(on storage: DiskSectors) -> [World] {
         if disks.version == .v2_0 { return WorldBuilder20(disks: disks).savedGames(on: storage) }
         let directory = storage.read(page: 32, length: 256)
         var games: [World] = []

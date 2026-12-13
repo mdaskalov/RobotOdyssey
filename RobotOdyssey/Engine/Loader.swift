@@ -168,7 +168,7 @@ nonisolated enum Loader {
     }
 
     private static func sector(_ physical: Int, of track: [UInt8]) -> ArraySlice<UInt8> {
-        let offset = DiskImage.dosOrder[physical & 15] * 256
+        let offset = DiskSectors.offset(track: 0, physical: physical)
         return track[offset ..< offset + 256]
     }
 

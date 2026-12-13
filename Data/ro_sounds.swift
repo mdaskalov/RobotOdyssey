@@ -34,7 +34,7 @@ struct SoundTool {
         }
         var set = DiskSet(version: nil)
         for p in args {
-            let d = try DiskImage(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
+            let d = try DiskSectors(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
             guard case .programSide(let side, let version) = d.role else { continue }
             set.version = version
             if side == .a { set.sideA = d } else { set.sideB = d }

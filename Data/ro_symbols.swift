@@ -71,7 +71,7 @@ struct SymbolTool {
     static func printCode(disks paths: [String]) throws {
         var sets: [String: DiskSet] = [:]
         for p in paths {
-            let d = try DiskImage(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
+            let d = try DiskSectors(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
             guard case .programSide(let side, let version) = d.role else { continue }
             var set = sets[version?.rawValue ?? "1.x"] ?? DiskSet(version: version)
             switch side {

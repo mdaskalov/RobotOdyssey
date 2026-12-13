@@ -3,6 +3,7 @@
 // bank 2 at $D000) and DIR/<id>.bank1.bin ($D000-$DFFF bank 1), to
 // disassemble with dis6502.py; DIR/<id>.start.bin the world as loaded
 // (before its start-up code, the copy protection passed).  Build and run with ro_dump.sh.
+import Apple2Kit
 import Foundation
 import MOS6502
 
@@ -17,9 +18,9 @@ struct Dump {
         let dir = URL(fileURLWithPath: args.removeFirst())
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var set = DiskSet(version: nil)
-        var storage: [DiskImage] = []
+        var storage: [DiskSectors] = []
         for p in args {
-            let d = try DiskImage(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
+            let d = try DiskSectors(name: (p as NSString).lastPathComponent, data: Data(contentsOf: URL(fileURLWithPath: p)))
             switch d.role {
             case .programSide(let side, let version):
                 set.version = version

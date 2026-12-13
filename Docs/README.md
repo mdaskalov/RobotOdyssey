@@ -286,9 +286,10 @@ chip is burned), so it comes in two stages:
 Open the side A and B images (or the folder) with *Open Disk Images…* or by
 dropping them on the window; storage disks with saved games can be added.
 The app remembers the disks (macOS). At launch it first loads the storage
-disks the game wrote (the app's copies, Loader.md), then every `.dsk` in
-`RobotOdyssey/Resources/` (bundled with the app, ignored by git – locally
-`diskA/B/C-2.0.dsk`, v2.0's sides made by `Data/ro_woz.py`; v1.1's
+disks the game wrote (the app's copies, Loader.md), then every disk image in
+`RobotOdyssey/Resources/` (any format Apple2Kit reads: .dsk/.do/.po, .nib,
+.woz; bundled with the app, ignored by git – locally
+`diskA/B/C-2.0.woz`, v2.0's woz-a-day sides; v1.1's
 `diskA-1.1.dsk`/`diskB-1.1.dsk`, the 4am crack, are opened from the disk
 folder), then the remembered disks; a storage disk
 of a name already loaded is left out. Each

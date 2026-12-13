@@ -31,10 +31,10 @@ well, so you can change levels and save and load games.
 ## Running it
 
 Open `RobotOdyssey.xcodeproj` in Xcode and run. The original disk images are
-not included. Put your own dump in `RobotOdyssey/Resources/` as `diskA.dsk`
-and `diskB.dsk`. v1.0 and v1.1 work, and so does v2.0 (three sides, as
-`.dsk`: `Data/ro_woz.py` turns the woz-a-day `.woz` images into them), apart
-from its Robotropolis Preview and its saved games.
+not included. Put your own dump in `RobotOdyssey/Resources/`, in any format
+Apple2Kit reads (`.dsk`, `.do`, `.po`, `.nib`, `.woz`). v1.0 and v1.1 work,
+and so does v2.0 (three sides, e.g. the woz-a-day `.woz` images as they
+are), apart from its Robotropolis Preview and its saved games.
 
 ## Plans
 
