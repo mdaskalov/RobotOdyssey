@@ -175,4 +175,8 @@ nonisolated final class Kit20Symbols: GameSymbols, ToolSymbols, @unchecked Senda
 
     /// The wire being made, white, from where it started to the tip + (2, 4).
     let drawSolderWire = Routine(0xFA78, guess: true)
+    /// The room's wires (WIRE_TO ≠ 0, in OBJ_COLOUR) and loose wires
+    /// ($D1-$DF), each L-shaped from A to B: HORIZONTAL_LINE at A's y, then
+    /// VERTICAL_LINE at B's x (Docs/WorldFormat.md, *Wires*).
+    let drawWires = Routine(0xFAAE)
 }

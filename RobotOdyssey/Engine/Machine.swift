@@ -102,7 +102,8 @@ nonisolated final class Machine {
             return nil
         }
         apple.host = self
-        apple.hiddenLayers = [PageLayers.textLayer]     // the Mac draws the texts
+        apple.hiddenLayers = PageLayers.macDrawn        // the Mac draws the texts and the wires
+        apple.seeThroughLayers = [PageLayers.wires]     // a wire leaves what it crosses whole
         apple.mouseReportsClickOnce = true          // the game's (`AppleMouse.swift`)
     }
 
@@ -158,24 +159,37 @@ nonisolated final class Machine {
     /// the engine draws on; in v2.0's lab worlds BURN_BUTTON (reverse
     /// burning) and BURN_FLASH (`ReverseBurn`), with the end of the prototype's flashes and
     /// its wipe on the burner's tick; and observers of
-    /// the sounds the game plays (`takeSounds`).  Returns them with their
-    /// entry points.
+    /// the sounds the game plays (`takeSounds`).  A native is at each of its
+    /// entries (`Native.entries`).  Returns them with their entry points.
     @discardableResult
     func install(_ natives: [Native]) -> [(native: Native, entry: UInt16)] {
         guard variant != nil else { return [] }
         for native in natives {
-            installed.append(apple.addNative(at: native.entry, name: native.name, onJump: native.onJump) { call in
-                // Inside a native's drawing the code draws where it draws.
-                guard !call.machine.drawsOnLayer, let m = call.machine.host as? Machine, let layers = m.layers
-                else { return call.run() ?? 0 }
-                let page = m.drawnPage
-                switch native.drawing {
-                case .text(let draw):
-                    draw(call.cpu, layers, page)
-                    return call.run(into: m.target(PageLayers.textLayer)) ?? 0
-                case .layer:
-                    return call.run(into: m.target(PageLayers.sprites)) ?? 0
-                }
+            for entry in native.entries {
+                installed.append(apple.addNative(at: entry, name: native.name, onJump: native.onJump) { call in
+                    // Inside a native's drawing the code draws where it draws.
+                    guard !call.machine.drawsOnLayer, let m = call.machine.host as? Machine, let layers = m.layers
+                    else { return call.run() ?? 0 }
+                    let page = m.drawnPage
+                    switch native.drawing {
+                    case .text(let draw):
+                        draw(call.cpu, layers, page)
+                        return call.run(into: m.target(PageLayers.textLayer)) ?? 0
+                    case .layer:
+                        return call.run(into: m.target(PageLayers.sprites)) ?? 0
+                    case .wires:
+                        m.wiresPage = page
+                        defer { m.wiresPage = nil }
+                        return call.run(into: m.target(PageLayers.wires)) ?? 0
+                    }
+                })
+            }
+        }
+        // A wire native's lines: each wire's HORIZONTAL_LINE (its VERTICAL_LINE follows).
+        if natives.contains(where: { if case .wires = $0.drawing { true } else { false } }) {
+            installed.append(apple.addObserver(at: UInt16(GameSymbols.address(\.horizontalLine))) { apple in
+                guard let m = apple.host as? Machine, let page = m.wiresPage, let layers = m.layers else { return }
+                layers.add(Machine.wire(apple.cpu.mem), page: page)
             })
         }
         // The Innovation Lab's burner builds a chip's circuit in an empty prototype.
@@ -192,6 +206,28 @@ nonisolated final class Machine {
             })
         }
         return natives.map { ($0, $0.entry) }
+    }
+
+    /// The page a wire native draws on, while it runs (`install`).
+    private var wiresPage: Int?
+
+    /// The wire whose lines the line routines are about to draw, from
+    /// their parameters (LINE_COLOUR, A = (LINE_X1, LINE_Y1), B = (LINE_X2,
+    /// LINE_Y2), clamped as the routines clamp them), each end leaving its
+    /// pin (`PinDirection`) in the current room.
+    private static func wire(_ mem: [UInt8]) -> DrawnWire {
+        func x(_ v: UInt8) -> Int { v < 0x8B ? Int(v) : (v < 0xCF ? 0x8A : 0) }
+        func y(_ v: UInt8) -> Int { v < 0xC0 ? Int(v) : (v < 0xDF ? 0xBF : 0) }
+        let a = DrawnWire.Point(x: x(mem[\.lineX1]), y: y(mem[\.lineY1]))
+        let b = DrawnWire.Point(x: x(mem[\.lineX2]), y: y(mem[\.lineY2]))
+        let room = Int(mem[\.currentRoom]), colour = Int(mem[\.lineColour])
+        let from = PinDirection.pin(x: a.x, y: a.y, toward: b.x, room: room, in: mem)
+        let to = PinDirection.pin(x: b.x, y: b.y, toward: a.x, room: room, in: mem)
+        var wire = DrawnWire(a: a, from: from.direction, b: b, to: to.direction,
+                             colour: colour, patternEven: mem[\.colourPattern0, colour], patternOdd: mem[\.colourPattern1, colour])
+        wire.fromChip = from.chip
+        wire.toChip = to.chip
+        return wire
     }
 
     /// Where a native of `layer` draws: there, or nowhere (`discardedLayers`).
@@ -269,7 +305,7 @@ nonisolated final class Machine {
     }
 
     private func frame(page p: Int, screen: HiresScreen) -> PageFrame {
-        PageFrame(screen: screen, texts: layers?.texts[p] ?? [])
+        PageFrame(screen: screen, texts: layers?.texts[p] ?? [], wires: layers?.wires(page: p) ?? [])
     }
 
     /// `page`'s drawing starts again: its texts emptied, its bytes layer 0's.
@@ -363,6 +399,7 @@ nonisolated final class Machine {
             for x in 0 ..< 40 {
                 screen.layers[line * 40 + x] = apple.layer(at: address + x)
                 screen.hidden[line * 40 + x] = apple.hiddenDots(at: address + x)
+                screen.restored[line * 40 + x] = apple.restoredBits(at: address + x)
                 screen.passed[line * 40 + x] = apple.passedDots(at: address + x)
             }
         }

@@ -417,6 +417,17 @@ nonisolated final class GameLoop {
                 move(ax + o, ay + o)
                 move(bx + o, by + o)
             }
+            // A chip's own wires (its output pins', DRAW_CHIP_WIRE), 8 per chip $E7-$EE.
+            if let chips = symbols as? ChipWireSymbols {
+                let (cax, cay, cbx, cby) = (chips.chipWireAX.address, chips.chipWireAY.address,
+                                            chips.chipWireBX.address, chips.chipWireBY.address)
+                for chip in inRoom where (0xE7 ... 0xEE).contains(chip) {
+                    for i in (chip - 0xE7) * 8 ..< (chip - 0xE6) * 8 {
+                        move(cax + i, cay + i)
+                        move(cbx + i, cby + i)
+                    }
+                }
+            }
             // Loose wires (World.looseWire).
             let loose = wireTo + 0x466
             for o in inRoom where (0xD1 ... 0xDF).contains(o) && a[loose + o] != 0 && b[loose + o] != 0 {

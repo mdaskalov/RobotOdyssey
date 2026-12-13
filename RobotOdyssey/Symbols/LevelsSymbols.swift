@@ -247,6 +247,20 @@ nonisolated final class LevelsSymbols: GameSymbols, ToolSymbols, @unchecked Send
     let gatesEval = Routine(0xF04B, guess: true)
     let wiresPropagate = Routine(0xF0CC)
     let sensors = Routine(0xF44D, guess: true)
+
+    /// A chip's output pin's wire (X its CHIP_PIN_OBJECTS entry), L-shaped
+    /// like DRAW_WIRES' from the pin tables' A and B in LINE_COLOUR: its
+    /// one caller, SENSORS ($F4E6), draws each output pin's wire in the
+    /// current room; DRAW_WIRES draws the input pins' (their other ends').
+    let drawChipWire = Routine(0xF547, code: 0xF547 ..< 0xF56A, md5: "e2f7e83547a1a3bce7d5d7e8d956ea52")
+
+    /// A chip's pins' wires, 8 per chip (chips are objects $E7-$EE, chip n
+    /// from 8n), as DRAW_CHIP_WIRE draws them: A on the chip's pin, B the
+    /// other end (LINE_X1/Y1, LINE_X2/Y2).  CARRY_WIRES moves them with the chip.
+    let chipWireAY = Table(0x8B9E)
+    let chipWireBY = Table(0x8BDE)
+    let chipWireAX = Table(0x8C1E)
+    let chipWireBX = Table(0x8C5E)
     let chipsEval = Routine(0xF56B, guess: true)
     let engF5A9 = Routine(0xF5A9)
 
@@ -275,6 +289,9 @@ nonisolated final class LevelsSymbols: GameSymbols, ToolSymbols, @unchecked Send
 
     /// The wire being made, white, from where it started to the tip + (2, 4).
     let drawSolderWire = Routine(0xFC2C, guess: true)
+    /// The room's wires (WIRE_TO ≠ 0, in OBJ_COLOUR) and loose wires
+    /// ($D1-$DF), each L-shaped from A to B: HORIZONTAL_LINE at A's y, then
+    /// VERTICAL_LINE at B's x (Docs/WorldFormat.md, *Wires*).
     let drawWires = Routine(0xFC62)
     let keepMove = Routine(0xFE18, code: 0xFE18 ..< 0xFE25, md5: "1544988aa9cbb3fa4337cfe931fb8fd9")
     let engFE25 = Routine(0xFE25)

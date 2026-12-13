@@ -108,6 +108,7 @@ nonisolated protocol ToolSymbols: EngineSymbols {
     var solderWire: Routine { get }
     var tipOnPin: Routine { get }
     var drawSolderWire: Routine { get }
+    var drawWires: Routine { get }
 }
 
 /// The chips, in the engines that run them – the levels' and the lab's
@@ -127,3 +128,19 @@ nonisolated protocol ChipSymbols: EngineSymbols {
 
 nonisolated extension Levels20Symbols: ChipSymbols {}
 nonisolated extension Lab20Symbols: ChipSymbols {}
+
+/// The routine that draws a chip's output pin's wire, in the engines that
+/// run chips (the levels' and the lab's, both versions): a copy of
+/// DRAW_WIRES's wire drawing, the DRAW_WIRES native there too (`Native.also`).
+nonisolated protocol ChipWireSymbols: ToolSymbols {
+    var drawChipWire: Routine { get }
+    var chipWireAY: Table { get }
+    var chipWireBY: Table { get }
+    var chipWireAX: Table { get }
+    var chipWireBX: Table { get }
+}
+
+nonisolated extension LevelsSymbols: ChipWireSymbols {}
+nonisolated extension LabSymbols: ChipWireSymbols {}
+nonisolated extension Levels20Symbols: ChipWireSymbols {}
+nonisolated extension Lab20Symbols: ChipWireSymbols {}

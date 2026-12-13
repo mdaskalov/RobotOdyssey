@@ -22,7 +22,7 @@ Natives: DRAW_ROBOTS of the three builds (DRAW_ROBOT_INTERIOR was one
 until 2026‑11‑26: it draws only sprites, the battery, the thrusters, the
 bumpers and the periscope, through the native DRAW_SPRITE_COLOUR)
 (`Native.all`, Natives.swift); their addresses are in `GameSymbols`
-(Symbols.md). Their original code draws the robots on the canvas's layer 2, the sprites' layer
+(Symbols.md). Their original code draws the robots on the canvas's layer 3, the sprites' layer
 (Frontends.md "The native layer"), only where the code's MD5 is the build's
 and version's. (A Swift port, `RobotDrawing`, drew them until 2026‑11‑25.)
 

@@ -200,6 +200,10 @@ nonisolated final class Lab20Symbols: GameSymbols, ToolSymbols, @unchecked Senda
 
     /// The wire being made, white, from where it started to the tip + (2, 4).
     let drawSolderWire = Routine(0xFAE8, guess: true)
+    /// The room's wires (WIRE_TO ≠ 0, in OBJ_COLOUR) and loose wires
+    /// ($D1-$DF), each L-shaped from A to B: HORIZONTAL_LINE at A's y, then
+    /// VERTICAL_LINE at B's x (Docs/WorldFormat.md, *Wires*).
+    let drawWires = Routine(0xFB1E)
 
     // MARK: v2.0's own
 
@@ -234,6 +238,20 @@ nonisolated final class Lab20Symbols: GameSymbols, ToolSymbols, @unchecked Senda
     /// wires, as the levels' CHIP_PINS_UPDATE ($F44D): an input pin with no
     /// wire keeps its byte; colour → 0/1 by $1540.
     let chipPinsUpdate = Routine(0x1DF4)
+
+    /// A chip's output pin's wire (X its CHIP_PIN_OBJECTS entry), L-shaped
+    /// like DRAW_WIRES' from the pin tables' A and B in LINE_COLOUR: its
+    /// one caller, CHIP_PINS_UPDATE ($1E8D), draws each output pin's wire in the
+    /// current room; DRAW_WIRES draws the input pins' (their other ends').
+    let drawChipWire = Routine(0x1EEE, code: 0x1EEE ..< 0x1F11, md5: "ccb2fe14130e7c20a6343258085de373")
+
+    /// A chip's pins' wires, 8 per chip (chips are objects $E7-$EE, chip n
+    /// from 8n), as DRAW_CHIP_WIRE draws them: A on the chip's pin, B the
+    /// other end (LINE_X1/Y1, LINE_X2/Y2).  CARRY_WIRES moves them with the chip.
+    let chipWireAY = Table(0x1082)
+    let chipWireBY = Table(0x10C2)
+    let chipWireAX = Table(0x1102)
+    let chipWireBX = Table(0x1142)
 
     /// CHIPS_EVAL's chip, 7 down to 0; runs the 8 chips.
     let chipIndex = Byte(0x1F11)

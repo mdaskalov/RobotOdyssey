@@ -196,6 +196,23 @@ nonisolated final class LabSymbols: GameSymbols, ToolSymbols, @unchecked Sendabl
 
     /// The wire being made, white, from where it started to the tip + (2, 4).
     let drawSolderWire = Routine(0xFAE8, guess: true)
+    /// The room's wires (WIRE_TO ≠ 0, in OBJ_COLOUR) and loose wires
+    /// ($D1-$DF), each L-shaped from A to B: HORIZONTAL_LINE at A's y, then
+    /// VERTICAL_LINE at B's x (Docs/WorldFormat.md, *Wires*).
+    let drawWires = Routine(0xFB1E)
+    /// A chip's output pin's wire (X its CHIP_PIN_OBJECTS entry), L-shaped
+    /// like DRAW_WIRES' from the pin tables' A and B in LINE_COLOUR: its
+    /// one caller, the chips' pin update ($1EF9), draws each output pin's wire in the
+    /// current room; DRAW_WIRES draws the input pins' (their other ends').
+    let drawChipWire = Routine(0x1F5A, code: 0x1F5A ..< 0x1F7D, md5: "ccb2fe14130e7c20a6343258085de373")
+
+    /// A chip's pins' wires, 8 per chip (chips are objects $E7-$EE, chip n
+    /// from 8n), as DRAW_CHIP_WIRE draws them: A on the chip's pin, B the
+    /// other end (LINE_X1/Y1, LINE_X2/Y2).  CARRY_WIRES moves them with the chip.
+    let chipWireAY = Table(0x1082)
+    let chipWireBY = Table(0x10C2)
+    let chipWireAX = Table(0x1102)
+    let chipWireBX = Table(0x1142)
 
     /// The engine as the disks of `version` have it: in v1.0 some routines
     /// of the language card's $D000 bank are a few bytes further on.

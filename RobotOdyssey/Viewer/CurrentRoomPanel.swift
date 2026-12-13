@@ -265,7 +265,8 @@ struct Sidebar: View {
                     .help("Off: the engine draws on the page, the Apple's pixels")
             }
             ForEach(natives, id: \.native.name) { n in
-                nativeSwitch(n.native.name, String(format: "$%04X", n.entry), layer: n.native.layer)
+                nativeSwitch(n.native.name, n.native.entries.map { String(format: "$%04X", $0) }.joined(separator: " "),
+                             layer: n.native.layer)
             }
             ForEach(differing, id: \.self) { name in
                 LabeledContent(name) { Text("code differs: 6502") }

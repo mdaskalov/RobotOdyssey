@@ -11,12 +11,19 @@ import Foundation
 /// * layer 1 (`textLayer`, hidden): the texts as the original code draws them
 ///   (DRAW_TEXT): in memory as on the Apple, but the Mac draws them
 ///   (`texts`, in a modern font);
-/// * layer 2 (`sprites`): the sprites and the robots as the original code
-///   draws them (DRAW_SPRITE_COLOUR, DRAW_ROBOTS).
+/// * layer 2 (`wires`, see-through): the wires as the original code draws them
+///   (DRAW_WIRES, DRAW_SOLDER_WIRE, L-shaped): in memory as on the Apple,
+///   but the Mac draws them (`wires`, each out of its pins, `DrawnWire`);
+/// * layer 3 (`sprites`): the sprites and the robots as the original code
+///   draws them (DRAW_SPRITE_COLOUR, DRAW_ROBOTS): over the wires (the
+///   Apple draws the wires over the player).
 ///
-/// The canvas shows layers 0 and 1, over them the texts, over them layer 2
-/// (`Screen.images`, groups `shown`).  A text's dots are hidden
-/// (`Apple2Machine.hiddenLayers`): black on the page.  A sprite drawn over a
+/// The canvas shows layers 0-2, over them the texts, then the wires, over
+/// them layer 3 (`Screen.images`, groups `shown`).  The texts' dots are
+/// hidden (`Apple2Machine.hiddenLayers`, `macDrawn`): black on the page.
+/// The wires' layer is see-through (`Apple2Machine.seeThroughLayers`): each
+/// dot a wire's code lights or clears is shown as it was before, so an
+/// object or tile it crosses stays whole.  A sprite drawn over a
 /// byte owns only the dots its code clears or sets: those it passes through
 /// as they were (its mask lets them through, `Apple2Machine.passedDots`),
 /// the text's and the room's, are transparent in layer 2, the Mac's text
@@ -37,19 +44,25 @@ import Foundation
 nonisolated final class PageLayers {
     /// The texts' layer, hidden: the Mac draws them.
     static let textLayer: UInt8 = 1
+    /// The wires' layer, hidden: the Mac draws them.
+    static let wires: UInt8 = 2
     /// The sprites' and robots' layer.
-    static let sprites: UInt8 = 2
-    /// The layers the canvas shows, in groups: the page (the texts' dots
-    /// hidden) under the texts, the sprites and robots over them.
-    static let shown = [0 ... Int(textLayer), Int(sprites) ... Int(sprites)]
+    static let sprites: UInt8 = 3
+    /// The layers whose drawing the Mac does: hidden on the page.
+    static let macDrawn: Set<UInt8> = [textLayer, wires]
+    /// The layers the canvas shows, in groups: the page (the texts' and
+    /// the wires' dots hidden) under the texts and the wires, the sprites
+    /// and robots over them.
+    static let shown = [0 ... Int(wires), Int(sprites) ... Int(sprites)]
     /// The layers, bottom up, with their names (the sidebar's *Layers*).
-    static let all: [(layer: UInt8, name: String)] = [(0, "Page"), (textLayer, "Texts"), (sprites, "Sprites")]
+    static let all: [(layer: UInt8, name: String)] = [(0, "Page"), (textLayer, "Texts"), (wires, "Wires"), (sprites, "Sprites")]
 
     /// What draws on `layer`, in a few words.
     static func contents(_ layer: UInt8) -> String {
         switch layer {
         case 0: "the 6502 code"
         case textLayer: "in the Mac's font"
+        case wires: "out of their pins"
         case sprites: "sprites, robots"
         default: ""
         }
@@ -60,9 +73,9 @@ nonisolated final class PageLayers {
     /// dots its code passed through (the layers' under it); layer 0
     /// hidden, its bytes are black, and so are the dots the others passed
     /// through over them, and the room's dots in a text's bytes.  The
-    /// texts' own dots are hidden anyway: the texts layer hidden, its bytes
-    /// stay (the room's dots in them), the texts in the Mac's font go
-    /// (`ViewerModel.hiddenLayers`).
+    /// texts' and the wires' own dots are hidden anyway: their layer
+    /// hidden, its bytes stay (the room's dots in them), the Mac's texts or
+    /// wires go (`ViewerModel.hiddenLayers`).
     static func screen(_ screen: HiresScreen, hiding hidden: Set<UInt8>) -> HiresScreen {
         guard !hidden.isEmpty else { return screen }
         var s = screen
@@ -70,17 +83,19 @@ nonisolated final class PageLayers {
         for i in s.bytes.indices {
             let layer = s.layers[i]
             if layer == 0 {
-                if page { s.bytes[i] = 0 }
+                if page { s.bytes[i] = 0; s.restored[i] = 0 }
                 continue
             }
-            if hidden.contains(layer) && layer != textLayer {
+            if hidden.contains(layer) && !macDrawn.contains(layer) {
                 s.bytes[i] &= s.passed[i] | 0x80
+                s.restored[i] &= s.passed[i]
                 s.layers[i] = 0
                 s.passed[i] = 0
             }
             if page {
+                s.restored[i] = 0           // what the wires crossed: the page's
                 // Left: a shown layer's own dots, and the hidden ones (black).
-                s.bytes[i] &= s.layers[i] == textLayer || s.layers[i] == 0 ? s.hidden[i] | 0x80 : ~s.passed[i]
+                s.bytes[i] &= macDrawn.contains(s.layers[i]) || s.layers[i] == 0 ? s.hidden[i] | 0x80 : ~s.passed[i]
             }
         }
         return s
@@ -88,6 +103,10 @@ nonisolated final class PageLayers {
 
     /// The texts of page 1 and page 2, in the order drawn.
     private(set) var texts: [[DrawnText]] = [[], []]
+    /// The wires of page 1 and page 2, in the order drawn, and the same
+    /// routed together (`DrawnWire.routed`), once asked for.
+    private var wires: [[DrawnWire]] = [[], []]
+    private var routedWires: [[DrawnWire]?] = [nil, nil]
     /// A normal text's letters own their cells (the loader's), not only
     /// their pixels (the game's).
     let textsOwnCells: Bool
@@ -104,6 +123,8 @@ nonisolated final class PageLayers {
     func copy() -> PageLayers {
         let c = PageLayers(textsOwnCells: textsOwnCells)
         c.texts = texts
+        c.wires = wires
+        c.routedWires = routedWires
         c.letterCells = letterCells
         c.cellBytes = cellBytes
         return c
@@ -119,10 +140,26 @@ nonisolated final class PageLayers {
         texts[page].append(text)
     }
 
-    /// `page`'s drawing starts again: its texts gone (the machine empties
-    /// its layers, `Machine.clearLayers`).
+    /// A wire on `page`.
+    func add(_ wire: DrawnWire, page: Int) {
+        wires[page].append(wire)
+        routedWires[page] = nil
+    }
+
+    /// `page`'s wires in the order drawn, each routed clear of the others.
+    func wires(page: Int) -> [DrawnWire] {
+        if let routed = routedWires[page] { return routed }
+        let routed = DrawnWire.routed(wires[page])
+        routedWires[page] = routed
+        return routed
+    }
+
+    /// `page`'s drawing starts again: its texts and wires gone (the machine
+    /// empties its layers, `Machine.clearLayers`).
     func clear(page: Int) {
         texts[page] = []
+        wires[page] = []
+        routedWires[page] = nil
         letterCells[page] = [:]
         cellBytes[page] = [:]
     }
@@ -190,16 +227,18 @@ nonisolated final class PageLayers {
 }
 
 /// A page as the canvas shows it: the page in memory, its bytes' layers
-/// (`PageLayers`), and the natives' texts.
+/// (`PageLayers`), and the natives' texts and wires.
 nonisolated struct PageFrame {
     let screen: HiresScreen
     let texts: [DrawnText]
+    let wires: [DrawnWire]
 
-    init(screen: HiresScreen, texts: [DrawnText] = []) {
+    init(screen: HiresScreen, texts: [DrawnText] = [], wires: [DrawnWire] = []) {
         self.screen = screen
         self.texts = texts
+        self.wires = wires
     }
 
     /// The natives drew on it.
-    var hasNatives: Bool { !texts.isEmpty || screen.hasLayers }
+    var hasNatives: Bool { !texts.isEmpty || !wires.isEmpty || screen.hasLayers }
 }
