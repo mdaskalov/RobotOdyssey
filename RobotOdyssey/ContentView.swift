@@ -107,10 +107,6 @@ struct ContentView: View {
             Toggle("Sidebar", systemImage: "sidebar.leading", isOn: $model.showSidebar)
                 .help("Show or hide the sidebar: the current room, the game, the disks and the world, the native routines")
         }
-        ToolbarItem {
-            Button("Open Disk Images…", systemImage: "opticaldiscdrive") { model.choosingDisks = true }
-        }
-        ToolbarSpacer(.fixed)
         ToolbarItemGroup {
             Group {
                 Toggle("Play", systemImage: "gamecontroller", isOn: $model.play)

@@ -438,10 +438,11 @@ nonisolated struct DrawPhase {
             return
         }
         // The loop ends with a JMP back to its start, a little after the flip.
-        guard let jmp = (flip ..< flip + 0x40).first(where: { a in
-            mem[a] == 0x4C && Int(mem[a + 1]) | Int(mem[a + 2]) << 8 < set && Int(mem[a + 2]) >= 0x08
+        func target(_ a: Int) -> Int { Int(mem[a + 1]) | Int(mem[a + 2]) << 8 }
+        guard let jmp = (flip ..< flip + 0x40).first(where: { (a: Int) -> Bool in
+            mem[a] == 0x4C && target(a) < set && target(a) >= 0x0800
         }) else { return nil }
-        loopStart = Int(mem[jmp + 1]) | Int(mem[jmp + 2]) << 8
+        loopStart = target(jmp)
     }
 
     /// The stack pointer the draw phase runs with (`draw`).

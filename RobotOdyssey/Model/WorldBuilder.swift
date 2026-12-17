@@ -107,7 +107,7 @@ nonisolated struct WorldBuilder {
     /// Anatomy skips the soldering pen (Docs/CopyProtection.md).
     static func passCopyProtection(_ mem: inout [UInt8]) {
         let reset = GameSymbols.address(\.resetVector)
-        mem.replaceSubrange(reset ..< reset + 3, with: [0x00, 0xC6, 0xC6 ^ 0xA5])
+        mem.replaceSubrange(reset ..< reset + 3, with: [0x00, 0xC6, 0xC6 ^ 0xA5] as [UInt8])
         mem[LoaderSymbols.address(\.bootCheckResult)] = 0x80
         mem[LoaderSymbols.address(\.menuCheckResult)] = 0x80
         mem[\.copyProtectionOK] = 0x80
@@ -165,10 +165,15 @@ nonisolated struct WorldBuilder {
         guard let handler = find(nextLevelHandler, in: mem, from: 0x0803, to: 0x2000) else { return nil }
         let regions = [0x0803 ..< 0x2000, 0x8EF0 ..< 0x9500]
         let jmp: [UInt8] = [0x4C, UInt8(handler & 0xFF), UInt8(handler >> 8)]
-        let sites = regions.flatMap { r in
-            (r.lowerBound + 2 ..< r.upperBound - 2).filter { Array(mem[$0 ..< $0 + 3]) == jmp && mem[$0 - 2] == 0xA0 }
-        }.map { $0 - 2 }
-        guard sites.count == 1, let site = sites.first else { return nil }
+        var site: Int?
+        for r in regions {
+            for i in r.lowerBound + 2 ..< r.upperBound - 2 where mem[i - 2] == 0xA0 {
+                guard mem[i ..< i + 3].elementsEqual(jmp) else { continue }
+                guard site == nil else { return nil }
+                site = i - 2
+            }
+        }
+        guard let site else { return nil }
         var targets = Set<Int>()
         for r in regions {
             for i in r.lowerBound ..< r.upperBound - 2 where mem[i] == 0x4C || mem[i] == 0x20 {

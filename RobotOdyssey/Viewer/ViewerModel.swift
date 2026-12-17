@@ -501,8 +501,11 @@ final class ViewerModel {
                                  thumbnail: CGImage?)? {
         didSet {
             // A room keeps its last live frame as its thumbnail: the room as last seen.
+            // It is drawn again once the player is out of it (`redrawCarriedRooms`).
             if let old = oldValue, old.world == selectedWorldID, old.room != liveFrame?.room {
                 thumbnails[old.room] = old.thumbnail ?? old.image
+                carriedPages[old.room] = nil
+                leftRooms.insert(old.room)
             }
         }
     }
@@ -556,6 +559,9 @@ final class ViewerModel {
     /// The pages of the carried rooms' last thumbnails (`redrawCarriedRooms`):
     /// one is made again only when its page changed.
     @ObservationIgnored private var carriedPages: [Int: [UInt8]] = [:]
+    /// The rooms whose thumbnail is their last live frame, maybe with the
+    /// player at the exit: drawn again once it is out (`redrawCarriedRooms`).
+    @ObservationIgnored private var leftRooms: Set<Int> = []
 
     static let diskTypes: [UTType] = [.folder] + DiskImage.fileExtensions.compactMap { UTType(filenameExtension: $0) } + [.data]
 
@@ -946,6 +952,7 @@ final class ViewerModel {
         soundPlayer.stop()
         thumbnails.removeAll()                      // the rooms as the world starts
         carried = nil
+        leftRooms = []
         guard let world = selectedWorld else { return }
         let loop: GameLoop
         let key = game(in: world.id)
@@ -1465,7 +1472,8 @@ final class ViewerModel {
     /// partly or all, until the player gets far enough, or follow a tick late
     /// (`World.carried`); and a room it pokes into ahead of the player shows
     /// it.  (In the tick the player changes room, its start still has the
-    /// player at the exit: the next one has it in the new room.)
+    /// player at the exit: the next one has it in the new room.)  The rooms
+    /// the canvas left (`leftRooms`) too, once the player is out of them.
     private func redrawCarriedRooms(_ world: World, _ loop: GameLoop) {
         guard carried?.world != world.id || carried?.tick != loop.ticks else { return }
         let start = loop.tickStartMemory
@@ -1476,7 +1484,9 @@ final class ViewerModel {
         guard let last, last.world == world.id else { return }
         var rooms = Set(objects.map(\.room))
         if last.objects != objects { rooms.formUnion(last.objects.map(\.room)) }
+        rooms.formUnion(leftRooms)
         rooms.subtract([now.object(0).room, selectedRoom])
+        leftRooms.subtract(rooms)
         for room in rooms where world.codeRooms[room] == nil {
             guard let screen = try? loop.preview(room: room) else { continue }
             if thumbnails[room] != nil, carriedPages[room] == screen.bytes { continue }
