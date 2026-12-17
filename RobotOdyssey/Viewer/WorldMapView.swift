@@ -4,17 +4,20 @@ import SwiftUI
 /// The rooms as they connect (WorldMap), in the world panel: each island of
 /// rooms side by side with their numbers, exits that lead elsewhere as badges
 /// on the room's edge, then the rooms without exits as in the grid; wider
-/// than the panel, it scrolls across.  It keeps the selected room in view
-/// while the panel shows it (`follow`), so it follows the player.
+/// than the panel, it scrolls across.  It keeps the selected room in the
+/// middle while the panel shows it (`follow`), so it follows the player;
+/// near the map's edges it scrolls only up to the edge, and the room is
+/// off the middle toward it.
 ///
 /// Shared by all targets: on the Mac in the world panel, on iOS and tvOS full
 /// screen (`WorldMapScreen`).  With `pick`, choosing a room calls it in
 /// place of selecting the room.  On tvOS the rooms are focusable buttons
 /// and the exit badges only labels (no buttons inside buttons).
 struct WorldMapView: View {
-    /// Scrolls the world panel to a room's row if it shows the map (its
-    /// frame in the panel's contents); false if it doesn't.
-    typealias Follow = (_ row: RoomRow, _ map: CGRect) -> Bool
+    /// Scrolls the world panel to have `y` (a room's middle, in the panel's
+    /// contents) in its middle, as far as it scrolls, if it shows the map
+    /// (its frame in the panel's contents); false if it doesn't.
+    typealias Follow = (_ y: CGFloat, _ map: CGRect) -> Bool
 
     var model: ViewerModel
     let world: World
@@ -28,9 +31,9 @@ struct WorldMapView: View {
     var pick: ((Int) -> Void)?
     /// The room just clicked on the map: already in view.
     @State private var clicked: Int?
-    /// The rooms' middles (y) in the map, where their rows are.
-    @State private var rows: [Int: CGFloat] = [:]
     @State private var placed = Placed()
+    /// Where the map is scrolled across.
+    @State private var position = ScrollPosition()
     #if os(tvOS)
     @FocusState private var focusedRoom: Int?
     #endif
@@ -40,84 +43,72 @@ struct WorldMapView: View {
     static let contents = "WorldMapView.contents"
 
     private static let gap: CGFloat = 2
-    /// The map's coordinate space, which scrolls across but not up or down.
+    /// The map's contents' coordinate space, which scrolls with them.
     private static let space = "WorldMapView"
 
     var body: some View {
         let tile = CGSize(width: 280 * zoom, height: 192 * zoom)
         let widest = CGFloat(map.islands.map(\.columns).max() ?? 1) * (tile.width + Self.gap)
         let width = max(self.width, widest)
-        ScrollViewReader { across in
-            ScrollView(.horizontal) {
-                VStack(alignment: .leading, spacing: 16) {
-                    FlowLayout(width: width, spacing: 24) {
-                        ForEach(map.islands.indices, id: \.self) { i in
-                            island(map.islands[i], tile: tile)
-                        }
+        ScrollView(.horizontal) {
+            VStack(alignment: .leading, spacing: 16) {
+                FlowLayout(width: width, spacing: 24) {
+                    ForEach(map.islands.indices, id: \.self) { i in
+                        island(map.islands[i], tile: tile)
                     }
-                    let others = map.unconnected.filter { world.isRoomUsed($0) || model.showEmptyRooms }
-                    if !others.isEmpty {
-                        Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
-                        FlowLayout(width: width, spacing: 6) {
-                            ForEach(others, id: \.self) { r in
-                                place(RoomCell(model: model, world: world, room: r).frame(width: tile.width), r)
-                            }
+                }
+                let others = map.unconnected.filter { world.isRoomUsed($0) || model.showEmptyRooms }
+                if !others.isEmpty {
+                    Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
+                    FlowLayout(width: width, spacing: 6) {
+                        ForEach(others, id: \.self) { r in
+                            place(RoomCell(model: model, world: world, room: r).frame(width: tile.width), r)
                         }
                     }
                 }
-                .padding(.horizontal)
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .padding(.horizontal)
             .coordinateSpace(.named(Self.space))
-            .background(alignment: .topLeading) {
-                // Outside the map's own scroll view, which would take the scroll itself.
-                ZStack(alignment: .topLeading) {
-                    ForEach(rows.keys.sorted(), id: \.self) { r in
-                        Color.clear
-                            .frame(width: 1, height: 1)
-                            .id(RoomRow(room: r))
-                            .padding(.top, max(rows[r, default: 0] - 0.5, 0))
-                    }
-                }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { placed.across = $1 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.contents)) } action: { placed.map = $0 }
+        .task(id: world.id) {
+            await Task.yield()                      // once laid out
+            reveal(model.selectedRoom)
+            #if os(tvOS)
+            focusedRoom = model.selectedRoom
+            #endif
+        }
+        .onChange(of: model.selectedRoom) { _, room in
+            if room != clicked {
+                withAnimation { reveal(room) }
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.contents)) } action: { placed.map = $0 }
-            .task(id: world.id) {
-                await Task.yield()                      // once laid out
-                reveal(model.selectedRoom, across)
-                #if os(tvOS)
-                focusedRoom = model.selectedRoom
-                #endif
-            }
-            .onChange(of: model.selectedRoom) { _, room in
-                if room != clicked {
-                    withAnimation { reveal(room, across) }
-                }
-                clicked = nil
-            }
+            clicked = nil
         }
     }
 
-    /// Brings `room` into view: up or down in the panel (`follow`), and
-    /// across in the map.
-    private func reveal(_ room: Int, _ across: ScrollViewProxy) {
-        if follow(RoomRow(room: room), placed.map) {
-            across.scrollTo(RoomAnchor(room: room), anchor: .center)
+    /// Brings `room` to the middle, as far as the map scrolls: up or down in
+    /// the panel (`follow`), and across in the map.
+    private func reveal(_ room: Int) {
+        guard let frame = placed.rooms[room], follow(placed.map.minY + frame.midY, placed.map) else { return }
+        if let across = placed.across {
+            position.scrollTo(x: across.offset(centering: frame.midX, axis: .horizontal))
         }
     }
 
-    /// A room of the map: click it to select it; notes its row (`rows`).
+    /// A room of the map: click it to select it; notes where it is (`placed`).
     private func place(_ view: some View, _ room: Int) -> some View {
         #if os(tvOS)
         Button { click(room) } label: { view }
             .buttonStyle(.card)
             .focused($focusedRoom, equals: room)
-            .id(RoomAnchor(room: room))
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midY } action: { rows[room] = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { placed.rooms[room] = $0 }
         #else
         view
             .onTapGesture { click(room) }
-            .id(RoomAnchor(room: room))
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midY } action: { rows[room] = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { placed.rooms[room] = $0 }
         #endif
     }
 
@@ -145,21 +136,33 @@ struct WorldMapView: View {
     }
 }
 
-/// A room's place to scroll to; plain numbers would also match the islands,
-/// rows and columns (their ForEach ids).
-private struct RoomAnchor: Hashable {
-    let room: Int
-}
-
-/// A room's row on the map: where the world panel scrolls to, to show it.
-struct RoomRow: Hashable {
-    let room: Int
-}
-
-/// Where the map is in the world panel's contents: not observed, as the
-/// panel asks only when a room is to be shown.
+/// Where the map is in the world panel's contents, its rooms in the map's
+/// contents, and how it is scrolled across: not observed, as they are asked
+/// only when a room is to be shown.
 private final class Placed {
     var map = CGRect.zero
+    var rooms: [Int: CGRect] = [:]
+    var across: ScrollGeometry?
+}
+
+/// How a scroll view is scrolled, as it scrolls: not observed, so that
+/// scrolling doesn't draw it again.
+final class Scrolled {
+    var geometry: ScrollGeometry?
+}
+
+extension ScrollGeometry {
+    /// The offset along `axis` that puts `point` (in the contents) in the
+    /// middle of what is seen, kept within how far the contents scroll: near
+    /// an edge, scrolled to the edge with `point` off the middle toward it.
+    func offset(centering point: CGFloat, axis: Axis) -> CGFloat {
+        let (lead, trail, seen, content) = axis == .horizontal
+            ? (contentInsets.leading, contentInsets.trailing, containerSize.width, contentSize.width)
+            : (contentInsets.top, contentInsets.bottom, containerSize.height, contentSize.height)
+        let middle = lead + (seen - lead - trail) / 2
+        let last = max(content - seen + trail, -lead)
+        return min(max(point - middle, -lead), last)
+    }
 }
 
 /// A room on the map: its number in the corner, and a badge on each edge
@@ -216,7 +219,7 @@ private struct MapRoom: View {
 
 /// The selected world's map filling the screen (iOS, tvOS), tiles at full
 /// thumbnail size (on iOS pinched to zoom, kept), scrolling both ways; it
-/// draws the rooms and lays out the map first.  A room chosen goes to `pick`.
+/// lays out the map first, then draws the rooms.  A room chosen goes to `pick`.
 struct WorldMapScreen: View {
     var model: ViewerModel
     let pick: (Int) -> Void
@@ -224,6 +227,8 @@ struct WorldMapScreen: View {
     @AppStorage("mapZoom") private var zoom = 1.0
     /// The pinch going on (its magnification).
     @State private var pinch = 1.0
+    @State private var position = ScrollPosition()
+    @State private var scrolled = Scrolled()
 
     private static let zooms = 0.25 ... 2.0
 
@@ -231,40 +236,47 @@ struct WorldMapScreen: View {
         min(max(zoom * pinch, Self.zooms.lowerBound), Self.zooms.upperBound)
     }
 
+    /// Scrolls to have `y` (in the contents) in the middle, as far as it scrolls.
+    private func follow(_ y: CGFloat) -> Bool {
+        if let g = scrolled.geometry { position.scrollTo(y: g.offset(centering: y, axis: .vertical)) }
+        return true
+    }
+
     var body: some View {
         if let world = model.selectedWorld {
             Group {
-                if !model.thumbnailsReady {
-                    ProgressView("Drawing the rooms…")
-                } else if let map = model.map(world) {
+                if let map = model.map(world) {
                     GeometryReader { geo in
-                        ScrollViewReader { scroll in
-                            ScrollView(.vertical) {
-                                WorldMapView(model: model, world: world, map: map, zoom: scale,
-                                             width: geo.size.width - 32,
-                                             follow: { row, _ in scroll.scrollTo(row, anchor: .center); return true },
-                                             pick: pick)
-                                    .padding(.vertical)
-                                    .coordinateSpace(.named(WorldMapView.contents))
-                            }
-                            #if os(iOS)
-                            .simultaneousGesture(
-                                MagnifyGesture()
-                                    .onChanged { pinch = $0.magnification }
-                                    .onEnded { _ in
-                                        zoom = scale
-                                        pinch = 1
-                                    }
-                            )
-                            #endif
+                        ScrollView(.vertical) {
+                            WorldMapView(model: model, world: world, map: map, zoom: scale,
+                                         width: geo.size.width - 32,
+                                         follow: { y, _ in follow(y) },
+                                         pick: pick)
+                                .padding(.vertical)
+                                .coordinateSpace(.named(WorldMapView.contents))
                         }
+                        .scrollPosition($position)
+                        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { scrolled.geometry = $1 }
+                        #if os(iOS)
+                        .simultaneousGesture(
+                            MagnifyGesture()
+                                .onChanged { pinch = $0.magnification }
+                                .onEnded { _ in
+                                    zoom = scale
+                                    pinch = 1
+                                }
+                        )
+                        #endif
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if !model.thumbnailsReady { ProgressView().padding() }
                     }
                 } else {
                     ProgressView("Laying out the map…")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task(id: "\(world.id)#\(model.mode.rawValue)") {
+            .task(id: model.roomsKey) {
                 await model.prepareRooms(world: world, withMap: true)
             }
         }
@@ -330,16 +342,18 @@ private struct FlowLayout: Layout {
     @Previewable @State var model: ViewerModel = .preview()
     Group {
         if let world = model.selectedWorld {
-            if let map = model.map(world), model.thumbnailsReady {
+            if let map = model.map(world) {
                 WorldMapView(model: model, world: world, map: map, zoom: 0.5, width: 900) { _, _ in false }
             } else {
-                ProgressView("Drawing the rooms…")
-                    .task {
-                        await model.prepareRooms(world: world, withMap: true)
-                    }
+                ProgressView("Laying out the map…")
             }
         } else {
             Text("No program disks in the resources")
+        }
+    }
+    .task(id: model.roomsKey) {
+        if let world = model.selectedWorld {
+            await model.prepareRooms(world: world, withMap: true)
         }
     }
     .frame(width: 900, height: 900)

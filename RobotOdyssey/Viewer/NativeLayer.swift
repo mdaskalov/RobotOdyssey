@@ -87,7 +87,7 @@ enum ChipColours {
 /// too; not those it passed through as they were), in
 /// colours as on the one page with the layers under it (Apple2Kit's
 /// `Screen.images`).
-struct NativeDrawing: Equatable {
+nonisolated struct NativeDrawing: Equatable {
     let texts: [DrawnText]
     let wires: [DrawnWire]
     /// The sprites' layer's lines with anything on them, as an image, and which lines they are.
@@ -135,6 +135,36 @@ struct NativeDrawing: Equatable {
 /// change; the sprites' layer, which changes tick by tick, is an image the
 /// GPU scales, as the page's: not drawn into a Canvas the size of the window
 /// (a CPU bitmap, all of it drawn again with every new page).
+/// A room as the canvas shows it: the page, under the texts and the wires
+/// (`Screen.images`, groups `PageLayers.shown`), and what the Mac draws
+/// over it (`NativeDrawing`).  The thumbnails show it the same way
+/// (`RoomImage`).
+nonisolated struct RoomPicture {
+    let image: CGImage
+    let natives: NativeDrawing
+
+    init(image: CGImage, natives: NativeDrawing) {
+        self.image = image
+        self.natives = natives
+    }
+
+    /// `frame` as the canvas shows it, without the layers in `hidden`
+    /// (`PageLayers.screen(_:hiding:)`, `ViewerModel.hiddenLayers`).
+    init?(_ frame: PageFrame, style: Screen.Style, hiding hidden: Set<UInt8> = []) {
+        let screen = PageLayers.screen(frame.screen, hiding: hidden)
+        let images = Screen.images(screen, groups: PageLayers.shown, style: style)
+        guard let page = images[0]?.image else { return nil }
+        let texts = hidden.contains(PageLayers.textLayer) ? [] : frame.texts
+        let wires = hidden.contains(PageLayers.wires) ? [] : frame.wires
+        self.init(image: page, natives: NativeDrawing(texts: texts, wires: wires, page: images[1]))
+    }
+
+    /// The same picture: the same images, texts and wires.
+    func isSame(as other: RoomPicture) -> Bool {
+        image === other.image && natives == other.natives
+    }
+}
+
 struct NativeLayer: View {
     /// The texts' font.
     static let font = TextFont.sfMonoMedium
@@ -143,6 +173,9 @@ struct NativeLayer: View {
     let style: Screen.Style
     /// The canvas's size.
     let size: CGSize
+    /// How the sprites' layer is scaled: the Apple's pixels on the canvas,
+    /// smoothed in a thumbnail (`RoomImage`).
+    var interpolation: Image.Interpolation = .none
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -159,7 +192,7 @@ struct NativeLayer: View {
             if let page = natives.page {
                 let lineHeight = size.height / CGFloat(HiresScreen.height)
                 Image(decorative: page.image, scale: 1)
-                    .interpolation(.none)
+                    .interpolation(interpolation)
                     .resizable()
                     .frame(width: size.width, height: CGFloat(page.lines.count) * lineHeight)
                     .offset(y: CGFloat(page.lines.lowerBound) * lineHeight)

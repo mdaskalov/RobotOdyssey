@@ -32,10 +32,9 @@ shown a dot later, half a pixel to the right, in colour and mono
 the one before, the delayed byte's last dot is cut by a byte that isn't
 delayed). Each lit pixel's two dots are in its colour (white next to
 another lit pixel); every other dot is black, so a colour's pixels stand
-apart instead of filling it in. Thumbnails
-(`Screen.thumbnail`, 280 wide) stay filled and unshifted: half a pixel
-doesn't show at that size, and separated pixels made small turn into
-stripes.
+apart instead of filling it in. Thumbnails show the canvas's images
+smoothed as they are made small (`RoomImage`): separated pixels made
+small without it turn into stripes.
 
 The images are made in the colour space of the screen the Mac window is on
 (`DisplayColours` sets Apple2Kit's `Screen.colorSpace`, again when the window
@@ -136,8 +135,11 @@ drawn), over them **the wires** (`PageLayers.wires`, `DrawnWire`), over
 them layer 3 (group `3 ... 3`, `NativeDrawing`). Each page
 (1 and 2) has its own. The canvas shows the page on screen
 (`Machine.shownFrame`, `PageFrame`: the page with its bytes' layers and
-hidden dots, and the texts). The thumbnails are the page in memory: the
-Apple's text pixels.
+hidden dots, and the texts). The thumbnails and the map show the same
+(`RoomPicture`): the page and over it the Mac's texts, wires and the
+sprites' layer, each room drawn by the game's own draw phase on a copy
+of the machine (`GameLoop.previewFrame`; as the world starts,
+`GameScreen.render`).
 
 * **The natives** (`Native.all`, `Machine.install`):
   * DRAW_TEXT ($A2EA, `DrawnText`), big text too: at the entry the text

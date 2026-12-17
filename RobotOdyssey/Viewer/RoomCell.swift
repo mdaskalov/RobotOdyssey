@@ -35,9 +35,18 @@ struct RoomImage: View {
             Rectangle().fill(.quaternary)
                 .overlay { Image(systemName: "curlybraces").foregroundStyle(.orange) }
         } else if showEmpty || world.isRoomUsed(room),
-                  let image = (room == model.selectedRoom ? model.liveThumbnail(world: world, room: room) : nil)
+                  let picture = (room == model.selectedRoom ? model.liveThumbnail(world: world, room: room) : nil)
                       ?? model.thumbnail(room: room) {
-            Image(decorative: image, scale: 1).interpolation(.none).resizable()
+            // As the canvas: the page, the texts, wires and sprites over it;
+            // smoothed, as a colour's pixels apart made small turn into stripes.
+            Image(decorative: picture.image, scale: 1).interpolation(.medium).resizable()
+                .overlay {
+                    if !picture.natives.isEmpty {
+                        GeometryReader { geo in
+                            NativeLayer(natives: picture.natives, style: model.mode, size: geo.size, interpolation: .medium)
+                        }
+                    }
+                }
         } else {
             Rectangle().fill(.quaternary)
         }

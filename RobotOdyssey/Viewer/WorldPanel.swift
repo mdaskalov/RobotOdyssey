@@ -20,26 +20,26 @@ struct WorldPanel: View {
     var model: ViewerModel
     let world: World
     @State private var scrolled = Scrolled()
+    @State private var position = ScrollPosition()
 
     /// The coordinate space of the panel's contents, which scroll with them.
     static let contents = WorldMapView.contents
 
     var body: some View {
         GeometryReader { geo in
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                        pane(width: geo.size.width - 32, scroll)
-                    }
-                    .coordinateSpace(.named(Self.contents))
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    pane(width: geo.size.width - 32)
                 }
-                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { scrolled.geometry = $1 }
+                .coordinateSpace(.named(Self.contents))
             }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { scrolled.geometry = $1 }
         }
     }
 
     @ViewBuilder
-    private func pane(width: CGFloat, _ scroll: ScrollViewProxy) -> some View {
+    private func pane(width: CGFloat) -> some View {
         switch model.detail {
         case .roomObjects: RoomObjectsSection(model: model, world: world)
         case .carried: CarriedSection(model: model, world: world)
@@ -47,7 +47,7 @@ struct WorldPanel: View {
         case .roomWires: RoomWiresSection(model: model, world: world)
         case .roomTexts: RoomTextsSection(model: model, world: world)
         case .rooms:
-            RoomsSection(model: model, world: world, width: width) { row, map in follow(row, map: map, scroll) }
+            RoomsSection(model: model, world: world, width: width) { y, map in follow(y, map: map) }
         case .wallTypes: WallTypesSection(model: model, world: world)
         case .sprites: SpritesSection(model: model, world: world)
         case .objects: ObjectsSection(model: model, world: world)
@@ -60,14 +60,14 @@ struct WorldPanel: View {
     }
 
     /// If the map (`map`, its frame in the contents) is what the panel shows
-    /// – it covers the middle – scrolls the panel to have `row` (the selected
-    /// room's) in the middle, and is true; scrolled elsewhere, the panel
-    /// stays there.
-    private func follow(_ row: RoomRow, map: CGRect, _ scroll: ScrollViewProxy) -> Bool {
+    /// – it covers the middle – scrolls the panel to have `y` (the selected
+    /// room's middle) in the middle, as far as it scrolls, and is true;
+    /// scrolled elsewhere, the panel stays there.
+    private func follow(_ y: CGFloat, map: CGRect) -> Bool {
         guard let g = scrolled.geometry, map.height > 0, (map.minY ... map.maxY).contains(g.visibleRect.midY) else {
             return false
         }
-        scroll.scrollTo(row, anchor: .center)
+        position.scrollTo(y: g.offset(centering: y, axis: .vertical))
         return true
     }
 
@@ -120,12 +120,6 @@ struct WorldPanel: View {
         default: nil
         }
     }
-}
-
-/// How the panel is scrolled, as it scrolls: not observed, so that
-/// scrolling doesn't draw the panel again.
-private final class Scrolled {
-    var geometry: ScrollGeometry?
 }
 
 /// The pane shown: a header with its title, summary, while shown controls of
@@ -337,10 +331,10 @@ private struct RoomsSection: View {
 
     var body: some View {
         DetailSection(.rooms, model: model, world: world) {
+            // The grid, or the map once laid out: their size stays while the
+            // rooms are drawn (again), which they show once there.
             Group {
-                if !model.thumbnailsReady {
-                    loading("Drawing the rooms…")
-                } else if layout == .grid {
+                if layout == .grid {
                     RoomGrid(model: model, world: world).padding(.horizontal)
                 } else if let map = model.map(world) {
                     WorldMapView(model: model, world: world, map: map, zoom: zoom, width: width, follow: follow)
@@ -348,10 +342,15 @@ private struct RoomsSection: View {
                     loading("Laying out the map…")
                 }
             }
-            .task(id: "\(world.id)#\(model.mode.rawValue)#\(layout.rawValue)") {
+            .task(id: "\(model.roomsKey ?? world.id)#\(layout.rawValue)") {
                 await model.prepareRooms(world: world, withMap: layout == .map)
             }
         } controls: {
+            if !model.thumbnailsReady {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("Drawing the rooms…")
+            }
             if layout == .map {
                 Slider(value: $zoom, in: 0.35 ... 1) { Text("Zoom") }
                     .labelsHidden()
@@ -370,7 +369,7 @@ private struct RoomsSection: View {
         }
     }
 
-    /// In place of the rooms while `prepareRooms` makes them.
+    /// In place of the map while `prepareRooms` lays it out.
     private func loading(_ title: String) -> some View {
         ProgressView(title)
             .frame(maxWidth: .infinity)

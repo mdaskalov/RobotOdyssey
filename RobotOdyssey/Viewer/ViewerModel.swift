@@ -348,7 +348,9 @@ final class ViewerModel {
         var loop: GameLoop?
         /// The game as it was left for another world: the room shown, Play,
         /// the rooms' thumbnails as last seen.
-        var left: (room: Int, playing: Bool, thumbnails: [Int: CGImage])?
+        /// `settings`: the thumbnails' (`thumbnailSettings`), drawn again
+        /// on coming back if they changed since.
+        var left: (room: Int, playing: Bool, thumbnails: [Int: RoomPicture], settings: String)?
     }
     /// The games, one per version, by the version's group (`WorldGroup.id`):
     /// each version's disks have a game of their own.  Choosing another
@@ -399,9 +401,9 @@ final class ViewerModel {
 
     /// A game's world is left for another: how it was shown, kept for coming back.
     private func leaveGame(_ key: String) {
-        var images = thumbnails.images
-        if let live = liveFrame, live.world == games[key]?.world { images[live.room] = live.thumbnail ?? live.image }
-        games[key]?.left = (selectedRoom, playing, images)
+        var pictures = thumbnails.pictures
+        if let live = liveFrame, live.world == games[key]?.world { pictures[live.room] = live.picture }
+        games[key]?.left = (selectedRoom, playing, pictures, thumbnailSettings(hidden: hiddenLayers, off: nativesOff))
     }
 
     /// The games whose world is gone (the disks closed or changed) end.
@@ -448,8 +450,12 @@ final class ViewerModel {
     var nativesOff = Set(UserDefaults.standard.stringArray(forKey: "nativesOff") ?? []) {
         didSet {
             UserDefaults.standard.set(nativesOff.sorted(), forKey: "nativesOff")
-            loop?.loop.apple.switchedOff = nativesOff
+            loop?.loop.switchedOff = nativesOff
+            guard thumbnailSettings(hidden: hiddenLayers, off: oldValue) != thumbnailSettings(hidden: hiddenLayers, off: nativesOff)
+            else { return showLive() }
+            liveSource = nil                        // the frame made again
             showLive()
+            redrawSeenRooms()
         }
     }
     /// The canvas's layers left out (the sidebar's eye buttons), to see what
@@ -464,7 +470,25 @@ final class ViewerModel {
             if let loop = loop?.loop { discardLayers(loop) }
             liveSource = nil                        // the frame made again
             showLive()
+            redrawSeenRooms()
         }
+    }
+
+    /// What the thumbnails depend on besides the world and the mode: the
+    /// layers hidden and the engine's natives switched off (not the
+    /// loader's, which draw no room), as a key.
+    private func thumbnailSettings(hidden: Set<UInt8>, off: Set<String>) -> String {
+        let engineOff = off.subtracting(Self.loaderNatives)
+        return hidden.sorted().map(String.init).joined(separator: ",") + "#" + engineOff.sorted().joined(separator: ",")
+    }
+
+    /// The loader's natives' names (`nativesOff`).
+    private static let loaderNatives = Set([Loader.skipIntro, Loader.charOutName] + Loader.menuNatives.map(\.name))
+
+    /// The engine's natives switched off in the selected world: none in the
+    /// Preview, which has none (`Native.all`).
+    private var engineNativesOff: Set<String> {
+        selectedWorldID.map(isPreview) == true ? [] : nativesOff.subtracting(Self.loaderNatives)
     }
     /// `hiddenLayers` in the selected world: none in the Preview, which has
     /// no layers to show (the sidebar leaves them out).
@@ -495,15 +519,13 @@ final class ViewerModel {
     var inLoader: Bool { loaderImage != nil }
     /// What the running loop shows of the selected room: the canvas's image
     /// (the page), the texts and the sprites' layer drawn over it (the
-    /// natives' texts, their sprites and robots), and with that the page as
-    /// the game drew it for the thumbnail.
-    private(set) var liveFrame: (world: World.ID, room: Int, image: CGImage, natives: NativeDrawing,
-                                 thumbnail: CGImage?)? {
+    /// natives' texts, their sprites and robots); the thumbnail shows it too.
+    private(set) var liveFrame: (world: World.ID, room: Int, picture: RoomPicture)? {
         didSet {
             // A room keeps its last live frame as its thumbnail: the room as last seen.
             // It is drawn again once the player is out of it (`redrawCarriedRooms`).
             if let old = oldValue, old.world == selectedWorldID, old.room != liveFrame?.room {
-                thumbnails[old.room] = old.thumbnail ?? old.image
+                thumbnails[old.room] = old.picture
                 carriedPages[old.room] = nil
                 leftRooms.insert(old.room)
             }
@@ -516,9 +538,14 @@ final class ViewerModel {
     /// The selected room as the loop last drew it (`updateContents`).
     private var liveContents: RoomContents?
 
-    /// The selected world's rooms as it starts, for the thumbnails, and the
-    /// maps: made off the main thread (`prepareRooms`), `roomsKey` says for what.
-    private var startThumbnails: (key: String, images: [Int: CGImage])?
+    /// The selected world's rooms as it starts, for the thumbnails: made off
+    /// the main thread (`prepareRooms`), `roomsKey` says for what.  Kept
+    /// while they are drawn again (other settings), so the rooms views keep
+    /// showing them till then.
+    private var startThumbnails: (world: World.ID, key: String, pictures: [Int: RoomPicture])?
+    /// Each world's map, laid out the first time it is shown and kept until
+    /// the disks change: the rooms views take their size from it, whatever
+    /// the thumbnails, the zoom, the layers or the natives.
     private var maps: [World.ID: WorldMap] = [:]
     /// The rooms as last seen live, in place of `startThumbnails`: each room
     /// observed on its own, so a room drawn again tick by tick redraws its
@@ -549,16 +576,14 @@ final class ViewerModel {
     /// Source of `liveFrame`: room, display mode, on screen or preview, the
     /// native layers; and the page and layers 3 and 4 shown.
     @ObservationIgnored private var liveSource: (key: String, screen: HiresScreen, texts: [DrawnText], wires: [DrawnWire])?
-    /// The live frame's thumbnail, the page as the game drew it: of which page, in which mode.
-    @ObservationIgnored private var pageThumbnail: (mode: Screen.Style, bytes: [UInt8], image: CGImage?)?
     /// Source of `liveContents`: room and the draw on screen, or the preview.
     @ObservationIgnored private var contentsSource: String?
     @ObservationIgnored private var renderErrors: [String: String] = [:]
     /// `contents` of a room as the world starts, the last asked for.
     @ObservationIgnored private var startContents: RoomContents?
-    /// The pages of the carried rooms' last thumbnails (`redrawCarriedRooms`):
-    /// one is made again only when its page changed.
-    @ObservationIgnored private var carriedPages: [Int: [UInt8]] = [:]
+    /// The frames of the carried rooms' last thumbnails (`redrawCarriedRooms`):
+    /// one is made again only when its page, texts or wires changed.
+    @ObservationIgnored private var carriedPages: [Int: (bytes: [UInt8], texts: [DrawnText], wires: [DrawnWire])] = [:]
     /// The rooms whose thumbnail is their last live frame, maybe with the
     /// player at the exit: drawn again once it is out (`redrawCarriedRooms`).
     @ObservationIgnored private var leftRooms: Set<Int> = []
@@ -777,25 +802,26 @@ final class ViewerModel {
     func liveImage(world: World, room: Int) -> CGImage? {
         if let loaderImage { return loaderImage }
         guard let live = liveFrame, live.world == world.id, live.room == room else { return nil }
-        return live.image
+        return live.picture.image
     }
 
     /// Layers 3 and 4, what the canvas draws over `liveImage` (`NativeLayer`).
     func liveNatives(world: World, room: Int) -> NativeDrawing {
         if let loader = loaderFrame { return loader.natives }
         guard let live = liveFrame, live.world == world.id, live.room == room else { return .empty }
-        return live.natives
+        return live.picture.natives
     }
 
-    /// The room's thumbnail as the running loop shows it: as the game drew it.
-    func liveThumbnail(world: World, room: Int) -> CGImage? {
+    /// The room's thumbnail as the running loop shows it: as the canvas does.
+    func liveThumbnail(world: World, room: Int) -> RoomPicture? {
         guard let live = liveFrame, live.world == world.id, live.room == room else { return nil }
-        return live.thumbnail ?? live.image
+        return live.picture
     }
 
-    /// The room as last seen, else as the world starts once `prepareRooms` has drawn it.
-    func thumbnail(room: Int) -> CGImage? {
-        thumbnails[room] ?? (thumbnailsReady ? startThumbnails?.images[room] : nil)
+    /// The room as last seen, else as the world starts once `prepareRooms`
+    /// has drawn it (with other settings while it draws it again).
+    func thumbnail(room: Int) -> RoomPicture? {
+        thumbnails[room] ?? (startThumbnails?.world == selectedWorldID ? startThumbnails?.pictures[room] : nil)
     }
 
     /// The selected room as the loop last drew it, else as the world starts.
@@ -820,19 +846,28 @@ final class ViewerModel {
     /// (`GameScreen.drawRoomOnly`); blank if they fail too, or without
     /// `game` (no main loop found: its error is the world's).
     private nonisolated static func screen(world: World, room: Int, game: GameScreen?) -> (HiresScreen, error: String?) {
-        guard let game else { return (HiresScreen(), nil) }
+        let (frame, error) = frame(world: world, room: room, game: game)
+        return (frame.screen, error)
+    }
+
+    /// `screen` with the layers the game's draw left: its texts and wires;
+    /// the natives in `off` switched off, those of the layers in
+    /// `discarding` drawing nowhere (`GameScreen.render`).
+    private nonisolated static func frame(world: World, room: Int, game: GameScreen?,
+                                          off: Set<String> = [], discarding: Set<UInt8> = []) -> (PageFrame, error: String?) {
+        guard let game else { return (PageFrame(screen: HiresScreen()), nil) }
         var failure: String?
         if world.codeRooms[room] == nil {
             do {
-                return (try game.render(room: room).screen, nil)
+                return (try game.render(room: room, switchedOff: off, discarding: discarding).machine.drawnFrame(), nil)
             } catch {
                 failure = error.localizedDescription
             }
         }
         do {
-            return (try game.drawRoomOnly(room: room), failure)
+            return (PageFrame(screen: try game.drawRoomOnly(room: room, switchedOff: off)), failure)
         } catch {
-            return (HiresScreen(), failure ?? error.localizedDescription)
+            return (PageFrame(screen: HiresScreen()), failure ?? error.localizedDescription)
         }
     }
 
@@ -849,16 +884,19 @@ final class ViewerModel {
         }
     }
 
-    /// The rooms laid out as they connect, once `prepareRooms` has done it.
+    /// The rooms laid out as they connect, once `prepareRooms` has done it:
+    /// the same until the disks change.
     func map(_ world: World) -> WorldMap? {
         maps[world.id]
     }
 
     // MARK: preparing the rooms
 
-    /// What the thumbnails as the world starts depend on.
-    private var roomsKey: String? {
-        selectedWorldID.map { "\($0)#\(mode.rawValue)" }
+    /// What the thumbnails as the world starts depend on: the world, the
+    /// mode, the layers hidden and the natives switched off.  The rooms
+    /// views' task (`prepareRooms`) runs again when it changes.
+    var roomsKey: String? {
+        selectedWorldID.map { "\($0)#\(mode.rawValue)#" + thumbnailSettings(hidden: layersHidden, off: engineNativesOff) }
     }
 
     /// The thumbnails of the selected world as it starts are drawn.
@@ -866,46 +904,55 @@ final class ViewerModel {
         startThumbnails != nil && startThumbnails?.key == roomsKey
     }
 
-    /// Draws the selected world's rooms as it starts, for the thumbnails, and
-    /// lays out its map (`withMap`), off the main thread: the 6502 code draws
-    /// each room, which takes seconds in a Debug build.  Runs as the rooms
-    /// view's task, which shows progress until they are there.
+    /// In two passes, off the main thread: first lays out the world's map
+    /// (`withMap`) if it has none yet, which is kept (`maps`); then draws
+    /// the selected world's rooms as it starts, for the thumbnails: the
+    /// 6502 code draws each room, which takes seconds in a Debug build.
+    /// Runs as the rooms views' task; they show the map's rooms as soon as
+    /// it is laid out, their pictures once drawn.
     func prepareRooms(world: World, withMap: Bool) async {
-        guard world.id == selectedWorldID, let key = roomsKey else { return }
-        let draw = !thumbnailsReady, layOut = withMap && maps[world.id] == nil
-        guard draw || layOut,
-              let prepared = await Self.prepare(world, mode: mode, draw: draw, layOut: layOut),
-              !Task.isCancelled else { return }
+        guard world.id == selectedWorldID else { return }
+        if withMap, maps[world.id] == nil {
+            // Kept even if the task is cancelled meanwhile: the map is the same for any settings.
+            let map = await Self.layOut(world)
+            if maps[world.id] == nil, groups.contains(where: { $0.worlds.contains { $0.id == world.id } }) {
+                maps[world.id] = map
+            }
+        }
+        guard !Task.isCancelled, world.id == selectedWorldID, let key = roomsKey, !thumbnailsReady,
+              let prepared = await Self.drawRooms(world, mode: mode, hidden: layersHidden, off: engineNativesOff),
+              !Task.isCancelled, key == roomsKey else { return }
         renderErrors.merge(prepared.errors) { $1 }
-        if let images = prepared.thumbnails { startThumbnails = (key, images) }
-        if let map = prepared.map { maps[world.id] = map }
+        startThumbnails = (world.id, key, prepared.pictures)
     }
 
-    /// Every room's thumbnail but the code rooms', as `screen` draws it, and
-    /// the map; nil when cancelled.
+    /// The rooms laid out as they connect.
     @concurrent
-    private nonisolated static func prepare(_ world: World, mode: Screen.Style, draw: Bool, layOut: Bool) async
-        -> (thumbnails: [Int: CGImage]?, map: WorldMap?, errors: [String: String])? {
+    private nonisolated static func layOut(_ world: World) async -> WorldMap {
+        WorldMap(world: world)
+    }
+
+    /// Every room's thumbnail but the code rooms', as `frame` draws it and
+    /// the canvas shows it (the layers in `hidden` left out, the natives in
+    /// `off` switched off); nil when cancelled.
+    @concurrent
+    private nonisolated static func drawRooms(_ world: World, mode: Screen.Style, hidden: Set<UInt8>, off: Set<String>) async
+        -> (pictures: [Int: RoomPicture], errors: [String: String])? {
         var errors: [String: String] = [:]
-        var thumbnails: [Int: CGImage]?
-        if draw {
-            var gameScreen: GameScreen?
-            do {
-                gameScreen = try GameScreen(world: world)
-            } catch {
-                errors[world.id] = error.localizedDescription
-            }
-            var images: [Int: CGImage] = [:]
-            for room in 0 ..< World.roomCount where world.codeRooms[room] == nil {
-                guard !Task.isCancelled else { return nil }
-                let (drawn, error) = screen(world: world, room: room, game: gameScreen)
-                errors["\(world.id)#\(room)"] = error
-                images[room] = Screen.thumbnail(drawn, style: mode)
-            }
-            thumbnails = images
+        var gameScreen: GameScreen?
+        do {
+            gameScreen = try GameScreen(world: world)
+        } catch {
+            errors[world.id] = error.localizedDescription
         }
-        guard !Task.isCancelled else { return nil }
-        return (thumbnails, layOut ? WorldMap(world: world) : nil, errors)
+        var pictures: [Int: RoomPicture] = [:]
+        for room in 0 ..< World.roomCount where world.codeRooms[room] == nil {
+            guard !Task.isCancelled else { return nil }
+            let (drawn, error) = frame(world: world, room: room, game: gameScreen, off: off, discarding: hidden.subtracting([0]))
+            errors["\(world.id)#\(room)"] = error
+            pictures[room] = RoomPicture(drawn, style: mode, hiding: hidden)
+        }
+        return (pictures, errors)
     }
 
     /// How the room in the canvas was drawn.
@@ -955,6 +1002,8 @@ final class ViewerModel {
         leftRooms = []
         guard let world = selectedWorld else { return }
         let loop: GameLoop
+        /// The rooms as last seen are drawn again: the thumbnails' settings changed since.
+        var redraw = false
         let key = game(in: world.id)
         if key == nil, world.engine == .preview {
             loopStatus = "Play runs the Preview from its start"
@@ -964,7 +1013,8 @@ final class ViewerModel {
             // The game goes on as it was left, its rooms as last seen.
             loop = kept
             worldsLoaded = kept.worldsLoaded
-            for (room, image) in games[key]?.left?.thumbnails ?? [:] { thumbnails[room] = image }
+            for (room, picture) in games[key]?.left?.thumbnails ?? [:] { thumbnails[room] = picture }
+            redraw = games[key]?.left.map { $0.settings != thumbnailSettings(hidden: hiddenLayers, off: nativesOff) } ?? false
             games[key]?.left = nil
         } else {
             guard let game = gameScreen(world) else { return }
@@ -974,9 +1024,10 @@ final class ViewerModel {
             loop = game.loop(room: viewedRoom(world), drive: drive)
             if let key { games[key]?.loop = loop }
         }
-        loop.apple.switchedOff = nativesOff
+        loop.switchedOff = nativesOff
         self.loop = (world.id, loop)
         discardLayers(loop)
+        if redraw { redrawSeenRooms() }
         driveDisk = loop.drive?.insertedIndex
         showLive()
         var last: CFTimeInterval?
@@ -1378,7 +1429,7 @@ final class ViewerModel {
             let key = "loader#\(mode.rawValue)"
             guard !isLiveSource(key, frame) else { return }
             liveSource = (key, frame.screen, frame.texts, frame.wires)
-            if let (image, natives) = images(frame) { loaderFrame = (image, natives) }
+            if let picture = picture(frame) { loaderFrame = (picture.image, picture.natives) }
             return
         }
         if loaderFrame != nil { loaderFrame = nil }
@@ -1412,11 +1463,8 @@ final class ViewerModel {
             }
         }
         liveSource = (key, frame.screen, frame.texts, frame.wires)
-        // The page as the image, the texts and the sprites' layer over it; the
-        // thumbnail the page in memory (the Apple's text pixels, `PageLayers`).
-        if let (image, natives) = images(frame) {
-            liveFrame = (world.id, room, image, natives, frame.hasNatives ? thumbnail(frame.screen) : nil)
-        }
+        // The page as the image, the texts and the sprites' layer over it.
+        if let picture = picture(frame) { liveFrame = (world.id, room, picture) }
     }
 
     /// `frame` under `key` is what `liveSource` says is shown.
@@ -1425,26 +1473,10 @@ final class ViewerModel {
         return source.key == key && source.texts == frame.texts && source.wires == frame.wires && source.screen == frame.screen
     }
 
-    /// `frame` as the canvas shows it (`PageLayers.shown`): the page with
-    /// the layers under the texts as the image, and over it the texts, the
-    /// wires and the sprites' layer.
-    /// The layers in `hiddenLayers` left out.
-    private func images(_ frame: PageFrame) -> (CGImage, NativeDrawing)? {
-        let hiddenLayers = layersHidden
-        let screen = PageLayers.screen(frame.screen, hiding: hiddenLayers)
-        let images = Screen.images(screen, groups: PageLayers.shown, style: mode)
-        guard let page = images[0]?.image else { return nil }
-        let texts = hiddenLayers.contains(PageLayers.textLayer) ? [] : frame.texts
-        let wires = hiddenLayers.contains(PageLayers.wires) ? [] : frame.wires
-        return (page, NativeDrawing(texts: texts, wires: wires, page: images[1]))
-    }
-
-    /// The thumbnail of `screen`, made again only when it changed.
-    private func thumbnail(_ screen: HiresScreen) -> CGImage? {
-        if let last = pageThumbnail, last.mode == mode, last.bytes == screen.bytes { return last.image }
-        let image = Screen.thumbnail(screen, style: mode)
-        pageThumbnail = (mode, screen.bytes, image)
-        return image
+    /// `frame` as the canvas shows it (`RoomPicture`), the layers in
+    /// `hiddenLayers` left out.
+    private func picture(_ frame: PageFrame) -> RoomPicture? {
+        RoomPicture(frame, style: mode, hiding: layersHidden)
     }
 
     /// Makes `liveContents` what `liveFrame` shows: the draw of the page on
@@ -1462,6 +1494,23 @@ final class ViewerModel {
         // A draw that fails leaves the objects without their sprites.
         let sprites = record ? (try? loop.sprites(room: room)) : nil
         liveContents = RoomContents(world: live, room: room, live: true, sprites: sprites)
+    }
+
+    /// The rooms seen live but the selected one drawn again as the loop now
+    /// has them (`GameLoop.previewFrame`), as the layers hidden or the
+    /// natives switched off changed: else they would show them as before.
+    /// One the loop can't draw (in the loader) shows the room as the world starts.
+    private func redrawSeenRooms() {
+        guard let (id, loop) = loop, id == selectedWorldID, let world = selectedWorld else { return }
+        for room in thumbnails.pictures.keys where room != liveFrame?.room && world.codeRooms[room] == nil {
+            guard let frame = try? loop.previewFrame(room: room), let picture = picture(frame) else {
+                thumbnails[room] = nil
+                carriedPages[room] = nil
+                continue
+            }
+            carriedPages[room] = (frame.screen.bytes, frame.texts, frame.wires)
+            thumbnails[room] = picture
+        }
     }
 
     /// Each tick, the thumbnails of the rooms the player and what it carries
@@ -1488,11 +1537,12 @@ final class ViewerModel {
         rooms.subtract([now.object(0).room, selectedRoom])
         leftRooms.subtract(rooms)
         for room in rooms where world.codeRooms[room] == nil {
-            guard let screen = try? loop.preview(room: room) else { continue }
-            if thumbnails[room] != nil, carriedPages[room] == screen.bytes { continue }
-            guard let image = Screen.thumbnail(screen, style: mode) else { continue }
-            carriedPages[room] = screen.bytes
-            thumbnails[room] = image
+            guard let frame = try? loop.previewFrame(room: room) else { continue }
+            if thumbnails[room] != nil, let last = carriedPages[room], last.bytes == frame.screen.bytes,
+               last.texts == frame.texts, last.wires == frame.wires { continue }
+            guard let picture = picture(frame) else { continue }
+            carriedPages[room] = (frame.screen.bytes, frame.texts, frame.wires)
+            thumbnails[room] = picture
         }
     }
 }
@@ -1602,27 +1652,31 @@ enum DetailPane: String, CaseIterable, Identifiable {
 final class RoomThumbnails {
     @Observable
     final class Slot {
-        var image: CGImage?
+        var picture: RoomPicture?
     }
 
     private let slots = (0 ..< World.roomCount).map { _ in Slot() }
 
-    subscript(room: Int) -> CGImage? {
-        get { slots.indices.contains(room) ? slots[room].image : nil }
+    subscript(room: Int) -> RoomPicture? {
+        get { slots.indices.contains(room) ? slots[room].picture : nil }
         set {
-            guard slots.indices.contains(room), slots[room].image !== newValue else { return }
-            slots[room].image = newValue
+            guard slots.indices.contains(room) else { return }
+            switch (slots[room].picture, newValue) {
+            case (nil, nil): return
+            case let (old?, new?) where old.isSame(as: new): return
+            default: slots[room].picture = newValue
+            }
         }
     }
 
     func removeAll() {
-        for slot in slots where slot.image != nil { slot.image = nil }
+        for slot in slots where slot.picture != nil { slot.picture = nil }
     }
 
     /// The thumbnails there are, by room.
-    var images: [Int: CGImage] {
-        var images: [Int: CGImage] = [:]
-        for (room, slot) in slots.enumerated() { images[room] = slot.image }
-        return images
+    var pictures: [Int: RoomPicture] {
+        var pictures: [Int: RoomPicture] = [:]
+        for (room, slot) in slots.enumerated() { pictures[room] = slot.picture }
+        return pictures
     }
 }

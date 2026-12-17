@@ -538,9 +538,16 @@ nonisolated final class GameScreen {
         started = machine
     }
 
-    /// Room `room` as the game draws it.
-    func render(room: Int) throws -> (screen: HiresScreen, machine: Machine) {
+    /// Room `room` as the game draws it, with the canvas's layers as the
+    /// loop keeps them (`GameLoop`): the natives' texts and wires on them,
+    /// not on the page; the natives in `switchedOff` off, those of the
+    /// layers in `discarding` drawing nowhere, as in the loop (`GameLoop`).
+    func render(room: Int, switchedOff: Set<String> = [], discarding: Set<UInt8> = []) throws
+        -> (screen: HiresScreen, machine: Machine) {
         let machine = started.copy()
+        machine.layers = PageLayers()
+        machine.apple.switchedOff = switchedOff
+        machine.discardedLayers = discarding
         return (try phase.draw(room: room, on: machine), machine)
     }
 
@@ -554,8 +561,9 @@ nonisolated final class GameScreen {
     /// tiles' routine): no world code, no robots or wires.  For the rooms
     /// the draw phase doesn't draw: code rooms (their wall bytes, code, as
     /// tiles) and rooms where it fails.
-    func drawRoomOnly(room: Int) throws -> HiresScreen {
+    func drawRoomOnly(room: Int, switchedOff: Set<String> = []) throws -> HiresScreen {
         let machine = started.copy()
+        machine.apple.switchedOff = switchedOff
         let cpu = machine.apple.cpu
         cpu.mem[\.currentRoom] = UInt8(room)
         for routine in GameScreen.roomRoutines {

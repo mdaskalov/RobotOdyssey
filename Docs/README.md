@@ -341,15 +341,23 @@ in use with their entry points (and any routine the loader found modified,
 which runs as 6502 code), each with a switch; marked among them, the
 routines whose drawing the Mac draws over the page as the rest of the code
 drew it – the texts and sprites (Frontends.md "The native
-layer"; the thumbnails and the map show the page as the game drew it). The room thumbnails show the rooms after the world's
+layer"; the thumbnails and the map show the rooms as the canvas does). The room thumbnails show the rooms after the world's
 start‑up code; the selected room is shown live, and a room keeps its last
 live frame once you leave it, so the map shows the rooms as last seen. A room
 the player walks out of while playing is drawn again a tick later, without
-the player.
-The thumbnails and the map are made off the main thread when the world or the
-display mode changes (`ViewerModel.prepareRooms`; in a Debug
-build the 6502 takes 1–2 s to draw all rooms and the map up to 1 s), with a
-progress indicator in their place meanwhile. For that the engine, symbol,
+the player. The thumbnails follow the layers hidden and the engine's natives
+switched off: a change draws the rooms again, those seen live from the
+running game (`redrawSeenRooms`).
+The map and the thumbnails are made off the main thread in two passes
+(`ViewerModel.prepareRooms`). The map, where each room is placed, is laid out
+once per world, the first time it is shown, and kept until the disks change:
+the map view takes its size from it, so it stays the same when the rooms are
+drawn again, the zoom changes or layers and natives are switched. The
+thumbnails are drawn again when the world, the display mode, the layers
+hidden or the natives switched off change (`roomsKey`); the rooms keep their
+old pictures until the new ones are there, with a small progress indicator
+in the section's controls (in a Debug build the 6502 takes 1–2 s to draw all
+rooms and the map up to 1 s). For that the engine, symbol,
 rendering and model types are `nonisolated` (the app target's default
 isolation is the main actor); the viewer stays on the main actor.
 

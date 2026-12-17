@@ -172,9 +172,26 @@ nonisolated final class GameLoop {
     /// are the game's input (`keyDown`, `gamePort`, `moveMouse`...).
     var apple: Apple2Machine { machine.apple }
     /// The layers whose natives draw nowhere (`Machine.discardedLayers`).
+    /// At once in the previews too (`previewFrame`).
     var discardedLayers: Set<UInt8> {
         get { machine.discardedLayers }
-        set { machine.discardedLayers = newValue }
+        set {
+            guard newValue != machine.discardedLayers else { return }
+            machine.discardedLayers = newValue
+            tickStart.discardedLayers = newValue
+            previews = [:]
+        }
+    }
+    /// The natives switched off (`Apple2Machine.switchedOff`), at once in
+    /// the previews too (`previewFrame`).
+    var switchedOff: Set<String> {
+        get { machine.apple.switchedOff }
+        set {
+            guard newValue != machine.apple.switchedOff else { return }
+            machine.apple.switchedOff = newValue
+            tickStart.apple.switchedOff = newValue
+            previews = [:]
+        }
     }
 
     /// In the Innovation Lab: the chip (`ChipSlot.id`, the prototype's
