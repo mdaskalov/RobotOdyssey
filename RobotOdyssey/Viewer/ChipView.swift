@@ -1027,52 +1027,80 @@ private struct ChipSchematic: View {
 
     var body: some View {
         GeometryReader { geo in
-            let fit = min(geo.size.width / layout.size.width, geo.size.height / layout.balancedHeight)
-            let scale = min(max(fit, 0.5), 1.5) * zoom
-            // A point short of the view, so that rounding brings no scroller.
-            let placed = placed(in: CGSize(width: max(geo.size.width - 1, 0) / scale, height: max(geo.size.height - 1, 0) / scale))
-            let dragged = drag.flatMap { d in placed.parts.first { $0.id == d.id } }
-            ScrollView([.horizontal, .vertical]) {
-                Canvas { ctx, _ in
-                    ctx.scaleBy(x: scale, y: scale)
-                    draw(placed, &ctx)
-                }
-                .frame(width: placed.size.width * scale, height: placed.size.height * scale)
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    guard drag == nil else { return }
-                    switch phase {
-                    case .active(let p): hovered = item(at: p, scale: scale, placed)
-                    case .ended: hovered = nil
-                    }
-                }
-                .onTapGesture { p in click(item(at: p, scale: scale, placed)) }
-                .gesture(
-                    // In the view's space, not the board's: the board moves under a drag as it grows and scrolls.
-                    DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
-                        .onChanged { g in move(g, scale: scale, placed) }
-                        .onEnded { _ in drag = nil }
-                )
-                .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
-            }
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { offset = $1 }
-            .onChange(of: [placed.shift, dragged?.frame.minY ?? 0, placed.shiftX, dragged?.frame.minX ?? 0, dragged?.frame.maxX ?? 0]) { old, new in
-                guard let dragged else { return }
-                // What is in view stays (the board grew or shrank above or left of it), but not the
-                // part dragged over the top, or out of view left or right: the view goes along.
-                var y = offset.y + (new[0] - old[0]) * scale
-                y = min(y, (new[1] - ChipLayout.margin) * scale)
-                y = max(min(y, placed.size.height * scale - geo.size.height), 0)
-                var x = offset.x + (new[2] - old[2]) * scale
-                x = max(x, (dragged.frame.maxX + ChipLayout.pinColumn) * scale - geo.size.width)
-                x = min(x, (dragged.frame.minX - ChipLayout.pinColumn) * scale)
-                x = max(min(x, placed.size.width * scale - geo.size.width), 0)
-                if abs(y - offset.y) > 0.5 || abs(x - offset.x) > 0.5 { position.scrollTo(x: x, y: y) }
-            }
+            board(in: geo.size)
         }
         .coordinateSpace(.named(Self.space))
         .background(ChipColours.board)
+    }
+
+    /// The board in a view of `view`'s size, scaled to fit and scrolling.
+    /// (Split up so that older compilers type-check it in time.)
+    private func board(in view: CGSize) -> some View {
+        let fit: CGFloat = min(view.width / layout.size.width, view.height / layout.balancedHeight)
+        let scale: CGFloat = min(max(fit, 0.5), 1.5) * zoom
+        // A point short of the view, so that rounding brings no scroller.
+        let inner = CGSize(width: max(view.width - 1, 0) / scale, height: max(view.height - 1, 0) / scale)
+        let placed: Placed = placed(in: inner)
+        let dragged: Placed.Part? = drag.flatMap { d in placed.parts.first { $0.id == d.id } }
+        let keys: [CGFloat] = followKeys(placed, dragged)
+        return ScrollView([.horizontal, .vertical]) {
+            canvas(placed, scale: scale, view: view)
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { offset = $1 }
+        .onChange(of: keys) { old, new in
+            follow(old, new, dragged: dragged, placed: placed, scale: scale, view: view)
+        }
+    }
+
+    /// The board's canvas, hovered, clicked and dragged on.
+    private func canvas(_ placed: Placed, scale: CGFloat, view: CGSize) -> some View {
+        Canvas { ctx, _ in
+            ctx.scaleBy(x: scale, y: scale)
+            draw(placed, &ctx)
+        }
+        .frame(width: placed.size.width * scale, height: placed.size.height * scale)
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in hover(phase, scale: scale, placed) }
+        .onTapGesture { p in click(item(at: p, scale: scale, placed)) }
+        .gesture(dragGesture(scale: scale, placed))
+        .frame(minWidth: view.width, minHeight: view.height, alignment: .topLeading)
+    }
+
+    private func hover(_ phase: HoverPhase, scale: CGFloat, _ placed: Placed) {
+        guard drag == nil else { return }
+        switch phase {
+        case .active(let p): hovered = item(at: p, scale: scale, placed)
+        case .ended: hovered = nil
+        }
+    }
+
+    private func dragGesture(scale: CGFloat, _ placed: Placed) -> some Gesture {
+        // In the view's space, not the board's: the board moves under a drag as it grows and scrolls.
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
+            .onChanged { g in move(g, scale: scale, placed) }
+            .onEnded { _ in drag = nil }
+    }
+
+    /// What the view follows during a drag: the board's shifts and the dragged part's edges.
+    private func followKeys(_ placed: Placed, _ dragged: Placed.Part?) -> [CGFloat] {
+        let frame: CGRect = dragged?.frame ?? .zero
+        return [placed.shift, frame.minY, placed.shiftX, frame.minX, frame.maxX]
+    }
+
+    /// What is in view stays (the board grew or shrank above or left of it), but not the
+    /// part dragged over the top, or out of view left or right: the view goes along.
+    private func follow(_ old: [CGFloat], _ new: [CGFloat], dragged: Placed.Part?, placed: Placed,
+                        scale: CGFloat, view: CGSize) {
+        guard let dragged else { return }
+        var y: CGFloat = offset.y + (new[0] - old[0]) * scale
+        y = min(y, (new[1] - ChipLayout.margin) * scale)
+        y = max(min(y, placed.size.height * scale - view.height), 0)
+        var x: CGFloat = offset.x + (new[2] - old[2]) * scale
+        x = max(x, (dragged.frame.maxX + ChipLayout.pinColumn) * scale - view.width)
+        x = min(x, (dragged.frame.minX - ChipLayout.pinColumn) * scale)
+        x = max(min(x, placed.size.width * scale - view.width), 0)
+        if abs(y - offset.y) > 0.5 || abs(x - offset.x) > 0.5 { position.scrollTo(x: x, y: y) }
     }
 
     private static let space = "chipBoard"

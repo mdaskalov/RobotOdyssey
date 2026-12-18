@@ -138,7 +138,7 @@ struct WorldView: View {
     /// dragging it makes the zoom Fit with the details' height set by it
     /// (a size by hand: the room's is kept, `ViewerModel.sizedByHand`).
     private func handleHeight(_ room: CGFloat?, in space: CGSize) -> Binding<Double> {
-        Binding(get: { room.map { space.height - $0 - 1 } ?? model.detailsHeight },
+        Binding(get: { room.map { Double(space.height - $0 - 1) } ?? model.detailsHeight },
                 set: { height in
                     model.detailsHeight = height
                     model.sizedByHand()
