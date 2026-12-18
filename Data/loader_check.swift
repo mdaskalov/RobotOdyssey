@@ -231,6 +231,7 @@ struct LoaderCheck {
         var atExit: [UInt8]?
         _ = try session.type([esc, keys("S")[0]], limit: 10) { session.loop.exit != nil }
         atExit = session.loop.memory
+        let bank1AtExit = session.loop.bank1
         png(session, "save1")
         _ = try session.type([ret], limit: 5) { false }
         png(session, "save2")
@@ -259,6 +260,10 @@ struct LoaderCheck {
             print("  saved world differs from the world at the exit: \(describe(differences(game.mem, atExit, in: 0x6000 ..< 0x9500)))")
             if !differences(game.mem, atExit, in: 0x6000 ..< 0x9500).isEmpty { fail("the saved world differs") }
         }
+        // Bank 1 (the chips 0-3) as it was, not the engine's bank 2.
+        let bank1Ranges = differences(game.bank1, bank1AtExit, in: 0 ..< 0x1000)
+        print("  saved bank 1 differs from bank 1 at the exit: \(describe(bank1Ranges.map { $0.lowerBound + 0xD000 ... $0.upperBound + 0xD000 }))")
+        if !bank1Ranges.isEmpty { fail("the saved bank 1 differs") }
         return disk
     }
 
@@ -337,7 +342,14 @@ struct LoaderCheck {
             print("   ", hex(r.lowerBound), Array(restored[r]).map { String(format: "%02X", $0) }.joined(separator: " "), "vs",
                   Array(built.loop.memory[r]).map { String(format: "%02X", $0) }.joined(separator: " "))
         }
-        if session.loop.bank1 != built.loop.bank1 { fail("bank 1 differs") }
+        let bank1Ranges = differences(session.loop.bank1, built.loop.bank1, in: 0 ..< 0x1000)
+        if !bank1Ranges.isEmpty {
+            for r in bank1Ranges.prefix(8) {
+                print("    bank 1", hex(r.lowerBound + 0xD000), Array(session.loop.bank1[r]).map { String(format: "%02X", $0) }.joined(separator: " "), "vs",
+                      Array(built.loop.bank1[r]).map { String(format: "%02X", $0) }.joined(separator: " "))
+            }
+            fail("bank 1 differs")
+        }
         // The loader's own: SLOTS_USED, BOOT_CHECK_RESULT and boot sector bytes, COPY_PROTECTION_OK's low bits.
         let loaders = [0x03E0, 0x03FE, 0x0800, 0x9C4E]
         if ranges.contains(where: { r in !loaders.contains { r.contains($0) } }) { fail("the restored game differs") }

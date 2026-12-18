@@ -110,6 +110,32 @@ nonisolated final class Machine {
     /// Bank 1 of the language card as it is now, wherever it is mapped.
     var bank1: [UInt8] { Array(apple.languageCardRAM[0 ..< 0x1000]) }
 
+    /// `count` bytes from `address` on as the CPU reads them now: at
+    /// $D000-$FFFF the language card's selected bank even where its RAM isn't
+    /// in `cpu.mem` (SAVE_GAME_WRITE's `BIT $C088`, bank 1 write-protected,
+    /// leaves a stale copy of bank 2 there).  What a disk write takes.
+    func cpuView(_ address: Int, count: Int) -> [UInt8] {
+        (address ..< address + count).map { apple.peek(UInt16($0)) }
+    }
+
+    /// Writes `bytes` from `address` on as the CPU's stores would: at
+    /// $D000-$FFFF into the language card's selected bank while it writes
+    /// RAM (v1's RESTORE_GAME reads bank 1 with `BIT $C089` twice: ROM read,
+    /// RAM written, the card not in `cpu.mem`), nowhere while it doesn't.
+    /// What a disk read puts in memory.
+    func cpuStore(_ bytes: [UInt8], at address: Int) {
+        let low = min(bytes.count, max(0, 0xD000 - address))
+        apple.cpu.mem.replaceSubrange(address ..< address + low, with: bytes[0 ..< low])
+        guard low < bytes.count, apple.switches.languageCardWritesRAM else { return }
+        var card = apple.languageCardRAM
+        let bank1 = apple.languageCardBank == 1
+        for i in low ..< bytes.count {
+            let a = address + i
+            card[a >= 0xE000 ? a - 0xC000 : a - (bank1 ? 0xD000 : 0xC000)] = bytes[i]
+        }
+        apple.load(memory: apple.cpu.mem, languageCard: card)
+    }
+
     /// Writes `value` in the language card's RAM at `address`: $D000-$DFFF
     /// in bank 1 (where the chips 0-3 are), $E000-$FFFF; the switches stay.
     func setLanguageCard(_ address: Int, to value: UInt8) {

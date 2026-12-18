@@ -16,7 +16,7 @@
 //           the menu says and run;
 //   save:   Level 1, Esc S: saved on a new storage disk (letter A, a name),
 //           back in Level 1; the slot read back (`savedGames`, the loader's
-//           restore) must hold the world as it was at the exit;
+//           restore) must hold the world and bank 1 as they were at the exit;
 //   restore: the menu, Robotropolis, O: the saved game restored by the
 //           loader, after its first tick, must be WorldBuilder20's saved
 //           game after its first (the loader's own bytes left out);
@@ -249,7 +249,7 @@ struct LoaderCheck20 {
         let session = try Session(level1, disks: set)
         try session.run(2)
         _ = try session.type([esc, keys("S")[0]], limit: 10) { session.loop.exit != nil }
-        let atExit = session.loop.memory
+        let atExit = session.loop.memory, bank1AtExit = session.loop.bank1
         png(session, "save1")
         _ = try session.type([ret], limit: 5) { false }
         png(session, "save2")
@@ -284,6 +284,9 @@ struct LoaderCheck20 {
                   Array(atExit[r]).map { String(format: "%02X", $0) }.joined(separator: " "))
         }
         if !ranges.isEmpty { fail("the saved world differs") }
+        // Bank 1 (the chips 0-3) as it was, not the engine's bank 2: the
+        // save reads it write-protected (BIT $C088).
+        if game.bank1 != bank1AtExit { fail("the saved bank 1 differs") }
         return disk
     }
 

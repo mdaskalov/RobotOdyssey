@@ -198,12 +198,12 @@ nonisolated enum Loader {
                 error = drive.inserted == nil ? 0x2F : 0
             case 1:
                 if buffer <= 0xFE00, let bytes = drive.read(block: block) {
-                    cpu.mem.replaceSubrange(buffer ..< buffer + 512, with: bytes)
+                    m.cpuStore(bytes, at: buffer)
                 } else {
                     error = drive.inserted == nil ? 0x2F : 0x27
                 }
             case 2:
-                error = buffer <= 0xFE00 ? drive.write(block: block, bytes: Array(cpu.mem[buffer ..< buffer + 512])) : 0x27
+                error = buffer <= 0xFE00 ? drive.write(block: block, bytes: m.cpuView(buffer, count: 512)) : 0x27
             case 3:
                 error = drive.format() == 0 ? 0 : 0x27
             default:
@@ -277,12 +277,12 @@ nonisolated enum Loader {
         switch cpu.mem[iob + 12] {
         case 1:
             if sectorOK, let bytes = drive.read(track: track, sector: sector) {
-                cpu.mem.replaceSubrange(buffer ..< buffer + 256, with: bytes)
+                m.cpuStore(bytes, at: buffer)
             } else {
                 error = DiskDrive.driveError
             }
         case 2:
-            error = sectorOK ? drive.write(track: track, sector: sector, bytes: Array(cpu.mem[buffer ..< buffer + 256])) : DiskDrive.driveError
+            error = sectorOK ? drive.write(track: track, sector: sector, bytes: m.cpuView(buffer, count: 256)) : DiskDrive.driveError
         case 4:
             error = drive.format()
         default:

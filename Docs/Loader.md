@@ -55,6 +55,13 @@ tune is heard with its picture.
 | $0A71 DRAW_PICTURE | the menu interpreter's op 00 | the picture in Swift, at once (`Loader.menuNatives`, Natives/MenuDrawing.swift): the menu's frame, the title's five pictures (into the wipe's buffer), the intro's eight. On the Apple 0.07‑0.34 s each, while the intro's tunes wait |
 | $0D21 XOR_BLOCK | op 06 | the block XORed onto page 1 at once: the menu's highlight, the intro's flashing between its short tunes (22 ms each on the Apple, two in a row) |
 
+The disk natives (RWTS, v2.0's Disk II driver) take and put the buffer as
+the CPU's loads and stores would (`Machine.cpuView`, `Machine.cpuStore`):
+at $D000‑$FFFF through the language card's switches, not `cpu.mem`. The
+save reads bank 1 write‑protected (`BIT $C088`), v1's restore writes it with
+the ROM read (`BIT $C089` twice): both leave the card out of `cpu.mem`,
+whose $D000 page then holds a stale bank 2 (the engine).
+
 DRAW_PICTURE and XOR_BLOCK run where the routine's code is the menu's
 (`Routine.code`, the same in v1.0 and v1.1): at those addresses a world has
 code of its own (the hooks stay; the bytes last checked are kept, so a
@@ -204,8 +211,8 @@ leftovers).
 `Data/loader_check.sh` drives the original loader headless (v1.1 4am crack
 and v1.0, Ro1v10): levels 1‑4 run their exit code and the next level
 arrives at its main loop and runs; Level 1 saves (Esc S) on a new storage
-disk and the slot read back (`savedGames`) holds the world exactly as it was
-at the exit; Esc Esc gives the menu, and each of its five worlds starts and
+disk and the slot read back (`savedGames`) holds the world and bank 1
+exactly as they were at the exit; Esc Esc gives the menu, and each of its five worlds starts and
 runs; the saved game restored from the menu (Robotropolis, O, A), after its
 first tick, equals `WorldBuilder`'s saved game after its first (started with
 the random generator where the restore found it) but for the loader's own
@@ -220,7 +227,7 @@ the reboot, boot stage 1 skipping the scan) and runs; from Level 1's menu
 it names (the Preview included), which runs; the save's prompts' letters
 are on the texts' layer, none with CHAR_OUT switched off; Level 1 saves
 (Esc S) on a new storage disk and the slot read back (`savedGames`) holds
-the world exactly as it was at the exit; the saved game restored from the
+the world and bank 1 exactly as they were at the exit; the saved game restored from the
 menu (Robotropolis, O, A), after its first tick, equals `WorldBuilder20`'s
 saved game after its first but for COPY_PROTECTION_OK's low bits, bank 1
 included; *C* makes a new storage disk holding just the new game, the rest
